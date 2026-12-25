@@ -14,6 +14,33 @@
   },
   "license": "MIT",
   "main": "main.js",
+  "build": {
+    "appId": "com.harshu.foxcode",
+    "productName": "FOXCODE",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "assets/**/*",
+      "main.js",
+      "src/preload.js",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    }
+  },
   "scripts": {
     "vite": "vite",
     "dev": "vite dev",
