@@ -1,21 +1,36 @@
 <div align="center">
 
-# 🦊 FOXCODE
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/foxcode-banner-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./assets/foxcode-banner-light.svg" />
+  <img src="./assets/foxcode-banner-dark.svg" alt="FOXCODE — Your AI. Your Machine. Your Rules." width="100%" />
+</picture>
 
-### **Your AI. Your Machine. Your Rules.**
+<br />
 
-A free, open-source, local-first autonomous AI development environment built with Electron, React, TypeScript, and Vite.
+<p>A free, open-source, local-first autonomous AI development environment built with Electron, React, TypeScript, and Vite.</p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-8b5cf6.svg?style=for-the-badge)](./LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-ff6b1a.svg?style=for-the-badge)](./LICENSE)
 [![Electron](https://img.shields.io/badge/Electron-32.0-47848F?style=for-the-badge&logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/React-18.3-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.4-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-5.4-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vitejs.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 
-<br />
+</div>
 
-<img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=600&size=20&pause=1200&color=A78BFA&center=true&vCenter=true&width=640&lines=Local-First+AI+Development+Environment;No+Mandatory+Account.+No+Cloud+Lock-In.;Your+AI.+Your+Machine.+Your+Rules.;Built+with+Electron+%2B+React+%2B+TypeScript." alt="Typing SVG" />
+---
+
+## 🎨 Brand Identity & SVG Icons
+
+All FOXCODE icons and banners are crisp, scalable **inline/vector SVGs** with subtle, reduced-motion-friendly animations (floating `</>` brackets, gentle tail wag, and blinking terminal cursor).
+
+<div align="center">
+
+| Dark App Icon | Light App Icon | Animated Mark |
+| :---: | :---: | :---: |
+| <img src="./assets/foxcode-icon.svg" alt="FOXCODE Dark Icon" width="96" height="96" /> | <img src="./assets/foxcode-icon-light.svg" alt="FOXCODE Light Icon" width="96" height="96" /> | <img src="./assets/foxcode-mark.svg" alt="FOXCODE Animated Mark" width="96" height="96" /> |
+| `assets/foxcode-icon.svg` | `assets/foxcode-icon-light.svg` | `assets/foxcode-mark.svg` |
 
 </div>
 
@@ -35,11 +50,12 @@ A free, open-source, local-first autonomous AI development environment built wit
 | Area | Details |
 | :--- | :--- |
 | **Desktop Shell** | Electron main process with `contextIsolation: true` and a narrow `contextBridge` preload API (`window.foxcode`) |
-| **Frontend UI** | React 18 + TypeScript + Vite with a deep-charcoal & midnight-purple dark theme (`#0a0a0f` / `#8b5cf6`) |
-| **Workspace Layout** | Collapsible sidebar, command palette (`Ctrl+K`), project inspector, and bottom panel (Terminal / Build Logs / Browser) |
+| **Frontend UI** | React 18 + TypeScript + Vite with a deep-charcoal, fox-orange & midnight-purple dark theme (`#0a0a0f` / `#ff6b1a` / `#8b5cf6`) |
+| **SVG Branding** | Custom vector app icon, light icon, animated mark, dark/light animated README banners, and reusable `<FoxCodeLogo />` component |
+| **Workspace Layout** | Collapsible sidebar with animated brand mark, command palette (`Ctrl+K`), project inspector, and bottom panel |
 | **Security-First IPC** | Renderer never gets direct Node.js access; all privileged actions go through validated preload IPC channels |
 | **Local-First Design** | Zero telemetry by default, no mandatory login, `.gitignore` rules guarding `.env`, keys, certificates, and local databases |
-| **Accessibility** | Respects `prefers-reduced-motion` and designed for clean keyboard navigation |
+| **Accessibility** | Respects `prefers-reduced-motion` across all CSS and SVG animations |
 
 ---
 
@@ -47,23 +63,30 @@ A free, open-source, local-first autonomous AI development environment built wit
 
 ```text
 foxcode/
-├── main.js                   # Electron main process entry point
-├── index.html                # Renderer HTML entry with dark theme layout
-├── package.json              # Scripts, metadata, and dependencies
-├── vite.config.ts            # Vite bundler configuration
-├── tailwind.config.ts        # Custom design tokens & animations
-├── LICENSE                   # MIT License (Copyright © 2026 Harshu)
-├── .gitignore                # Excludes node_modules, dist, .env, keys, DBs
-├── ENGINEERING_REPORT.md     # Engineering progress & notes
-├── FINAL_REPORT.md           # Release summary documentation
-├── SECURITY_AUDIT.md         # Security architecture & audit notes
+├── assets/
+│   ├── foxcode-icon.svg          # Dark rounded app icon (SVG)
+│   ├── foxcode-icon-light.svg    # Light rounded app icon (SVG)
+│   ├── foxcode-mark.svg          # Transparent animated fox + </> mark
+│   ├── foxcode-banner-dark.svg   # Animated dark pill banner (README)
+│   └── foxcode-banner-light.svg  # Animated light pill banner (README)
+├── main.js                       # Electron main process entry point
+├── index.html                    # Renderer HTML with SVG favicon & animated hero logo
+├── package.json                  # Scripts, metadata, and dependencies
+├── vite.config.ts                # Vite bundler configuration
+├── tailwind.config.ts            # Custom design tokens & animations
+├── LICENSE                       # MIT License (Copyright © 2026 Harshu)
+├── .gitignore                    # Excludes node_modules, dist, .env, keys, DBs
+├── ENGINEERING_REPORT.md         # Engineering progress & notes
+├── FINAL_REPORT.md               # Release summary documentation
+├── SECURITY_AUDIT.md             # Security architecture & audit notes
 └── src/
-    ├── App.tsx               # Root React workspace component
-    ├── main.css              # Design tokens, layout & component styles
-    ├── electron-main.js      # Electron main process module
-    ├── preload.js            # Narrow, validated IPC bridge (window.foxcode)
-    ├── ReleaseNotes.tsx      # Release notes component
-    └── worker.ts             # Deployment worker placeholder
+    ├── App.tsx                   # Root React workspace component
+    ├── FoxCodeLogo.tsx           # Reusable animated SVG React logo component
+    ├── main.css                  # Design tokens, layout & component styles
+    ├── electron-main.js          # Electron main process module
+    ├── preload.js                # Narrow, validated IPC bridge (window.foxcode)
+    ├── ReleaseNotes.tsx          # Release notes component
+    └── worker.ts                 # Deployment worker placeholder
 ```
 
 ---
@@ -74,6 +97,7 @@ foxcode/
 - **Frontend:** React 18, React Router 6, TypeScript 5
 - **Build Tool:** Vite 5
 - **Styling:** Tailwind CSS 3 + CSS custom properties
+- **Graphics:** Pure scalable SVG with CSS keyframe animations
 - **Packaging:** Electron Forge (Squirrel, ZIP, DEB, RPM makers configured)
 
 ---
@@ -124,7 +148,7 @@ FOXCODE separates privileged desktop access from the UI layer:
 
 ## 🗺️ Roadmap & Current Status
 
-FOXCODE is actively evolving. The desktop shell, dark-theme UI layout, preload IPC contract, and Vite build pipeline are in place in this repository.
+FOXCODE is actively evolving. The desktop shell, animated SVG branding, dark-theme UI layout, preload IPC contract, and Vite build pipeline are in place in this repository.
 
 Upcoming milestones being built out on top of this foundation:
 - Full IPC handler wiring in the main process for providers, filesystem, terminal, and Git
@@ -169,7 +193,7 @@ Copyright © 2026 **Harshu**
 
 <div align="center">
 
-Made with 💜 by [Harshu (@preetox)](https://github.com/preetox)
+Made with 🧡 by [Harshu (@preetox)](https://github.com/preetox)
 
 **FOXCODE — Your AI. Your Machine. Your Rules.**
 

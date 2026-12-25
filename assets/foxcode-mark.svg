@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="FOXCODE animated logo mark">
+  <defs>
+    <linearGradient id="markOrange" x1="15%" y1="10%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#FF8633" />
+      <stop offset="55%" stop-color="#FF6B1A" />
+      <stop offset="100%" stop-color="#EE540F" />
+    </linearGradient>
+    <linearGradient id="markCream" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF9EE" />
+      <stop offset="100%" stop-color="#FDE9CE" />
+    </linearGradient>
+  </defs>
+
+  <style>
+    .fc-float {
+      animation: fcFloat 3.4s ease-in-out infinite;
+      transform-origin: 184px 48px;
+    }
+    .fc-tail {
+      animation: fcTail 4.2s ease-in-out infinite;
+      transform-origin: 62px 160px;
+    }
+    .fc-breathe {
+      animation: fcBreathe 4.2s ease-in-out infinite;
+      transform-origin: 108px 136px;
+    }
+    @keyframes fcFloat {
+      0%, 100% { transform: translateY(0px) rotate(8deg); opacity: 0.96; }
+      50%      { transform: translateY(-6px) rotate(4deg); opacity: 1; }
+    }
+    @keyframes fcTail {
+      0%, 100% { transform: rotate(0deg); }
+      50%      { transform: rotate(-2.8deg); }
+    }
+    @keyframes fcBreathe {
+      0%, 100% { transform: translateY(0px); }
+      50%      { transform: translateY(-2px); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .fc-float, .fc-tail, .fc-breathe { animation: none; }
+    }
+  </style>
+
+  <!-- Floating </> code tag -->
+  <g class="fc-float" transform="translate(148, 22)">
+    <g fill="none" stroke="#F8FAFC" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M18 14 L4 28 L18 42" />
+      <path d="M40 8 L28 48" />
+      <path d="M50 14 L64 28 L50 42" />
+    </g>
+  </g>
+
+  <!-- Fox mascot -->
+  <g class="fc-breathe" transform="translate(-2, 4)">
+    <path d="M54 108 C48 84 48 64 56 59 C64 55 82 70 94 82 C108 70 122 54 130 56 C138 58 146 82 148 100 C156 106 164 118 164 132 C164 156 138 176 104 176 C70 176 38 160 36 144 C36 134 46 122 54 108 Z"
+          fill="url(#markOrange)" stroke="#14151C" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M62 92 C60 79 60 70 64 68 C68 67 77 77 84 85 C77 89 69 91 62 92 Z" fill="url(#markCream)" />
+    <path d="M118 82 C123 73 128 66 131 67 C135 69 138 80 139 92 C132 88 125 85 118 82 Z" fill="url(#markCream)" />
+    <path d="M42 144 C52 130 70 116 86 122 C94 125 99 132 103 136 C108 129 116 120 128 116 C142 112 154 120 158 132 C148 158 126 170 100 170 C72 170 50 158 42 144 Z" fill="url(#markCream)" />
+    <path d="M72 137 C76 129 86 129 91 136" fill="none" stroke="#14151C" stroke-width="6.5" stroke-linecap="round" />
+    <path d="M114 134 C119 126 129 126 134 133" fill="none" stroke="#14151C" stroke-width="6.5" stroke-linecap="round" />
+    <g class="fc-tail">
+      <path d="M52 150 C58 186 88 206 126 202 C164 198 188 168 188 136 C188 118 182 104 176 100 C172 112 166 122 156 130 C142 142 122 148 102 150 C82 152 64 152 52 150 Z"
+            fill="url(#markOrange)" stroke="#14151C" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M150 138 C160 129 169 119 175 104 C180 112 184 124 183 137 C182 148 176 156 168 162 C165 154 162 150 156 149 C155 144 153 141 150 138 Z"
+            fill="url(#markCream)" />
+    </g>
+  </g>
+</svg>
