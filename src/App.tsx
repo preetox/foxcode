@@ -3,10 +3,13 @@ import FoxCodeLogo from "./FoxCodeLogo"
 import FoxBuddy from "./components/FoxBuddy"
 import SetupWizard from "./components/SetupWizard"
 import MonacoCodeEditor from "./components/MonacoCodeEditor"
+import AgentModeView from "./components/AgentModeView"
+import ManagerModeView from "./components/ManagerModeView"
 import { CommandPalette, type CommandAction } from "./components/CommandPalette"
 import { FileTree } from "./components/FileTree"
 import {
   IconBlocks,
+  IconBot,
   IconCheck,
   IconClose,
   IconFile,
@@ -23,10 +26,14 @@ import {
   IconWorkspace,
 } from "./components/Icons"
 import type {
+  AgentTaskRecord,
   AutonomyMode,
   BackupEntry,
   BottomTab,
+  BrainSearchHit,
+  BrainStats,
   ChatMessage,
+  CheckpointRecord,
   FileTreeNode,
   FoxCodeSettings,
   FoxMood,
@@ -36,11 +43,13 @@ import type {
   GitStatusResult,
   McpServerItem,
   MemoryItem,
+  OrchestratorSnapshot,
   ProjectSummary,
   ProjectTemplate,
   ProviderProfile,
   SidebarSection,
   SkillItem,
+  SlashCommandDef,
   TaskHistoryEntry,
   TerminalSession,
   UpdateCheckResult,
@@ -169,9 +178,45 @@ export default function App() {
   // Skills, MCP, Memory
   const [skills, setSkills] = useState<SkillItem[]>([])
   const [mcpServers, setMcpServers] = useState<McpServerItem[]>([])
+  const [mcpStatuses, setMcpStatuses] = useState<Array<{ id: string; connected: boolean; tools: Array<{ name: string; description?: string }>; logs: string[] }>>([])
   const [memories, setMemories] = useState<MemoryItem[]>([])
   const [newMemTitle, setNewMemTitle] = useState("")
   const [newMemBody, setNewMemBody] = useState("")
+
+  // v3 Autonomous Agent Engine, Orchestrator, Project Brain, Checkpoints, Commands
+  const [agentTasks, setAgentTasks] = useState<AgentTaskRecord[]>([])
+  const [agentStream, setAgentStream] = useState("")
+  const [orchestratorSnap, setOrchestratorSnap] = useState<OrchestratorSnapshot | null>({
+    activeCount: 0,
+    queuedCount: 0,
+    locks: [],
+    agents: [
+      { id: "coding", name: "Coding Agent", description: "Implements multi-file features and refactors cleanly.", status: "idle", assignedTask: null, lastOutput: "", lastError: null, updatedAt: null },
+      { id: "debugging", name: "Debugging Agent", description: "Investigates errors, logs, and root causes.", status: "idle", assignedTask: null, lastOutput: "", lastError: null, updatedAt: null },
+      { id: "research", name: "Research Agent", description: "Explores architecture, symbols, and dependencies.", status: "idle", assignedTask: null, lastOutput: "", lastError: null, updatedAt: null },
+      { id: "testing", name: "Testing Agent", description: "Runs test suites, builds, and verifies fixes.", status: "idle", assignedTask: null, lastOutput: "", lastError: null, updatedAt: null },
+      { id: "security", name: "Security Agent", description: "Audits permissions, secrets, IPC, and TLS hygiene.", status: "idle", assignedTask: null, lastOutput: "", lastError: null, updatedAt: null },
+      { id: "browser", name: "Browser Agent", description: "Tests local apps, captures DOM/console/screenshots.", status: "idle", assignedTask: null, lastOutput: "", lastError: null, updatedAt: null },
+    ],
+  })
+  const [brainStats, setBrainStats] = useState<BrainStats | null>(null)
+  const [brainSummary, setBrainSummary] = useState("")
+  const [brainHits, setBrainHits] = useState<BrainSearchHit[]>([])
+  const [checkpoints, setCheckpoints] = useState<CheckpointRecord[]>([])
+  const [slashCommands, setSlashCommands] = useState<SlashCommandDef[]>([
+    { command: "/plan", description: "Index project and generate a structured implementation plan" },
+    { command: "/code", description: "Run Coding Agent to implement a feature across files" },
+    { command: "/fix", description: "Run Debugging Agent to diagnose and patch an error" },
+    { command: "/debug", description: "Inspect logs, stack traces, and isolate root cause" },
+    { command: "/test", description: "Run project tests and report real pass/fail output" },
+    { command: "/review", description: "Review Git diff for bugs, regressions, and quality" },
+    { command: "/explain", description: "Explain active file or architecture simply" },
+    { command: "/refactor", description: "Refactor code cleanly while preserving behavior" },
+    { command: "/audit", description: "Run Security Agent audit on code & dependencies" },
+    { command: "/deploy", description: "Check build & deployment CLI readiness before publishing" },
+    { command: "/undo", description: "Rewind workspace to the latest agent checkpoint" },
+    { command: "/compact", description: "Refresh Project Brain index and compact context summary" },
+  ])
 
   // Approval dialog
   const [approval, setApproval] = useState<PendingApproval | null>(null)
@@ -288,10 +333,52 @@ export default function App() {
 
         if (proj.project?.hasGit) await refreshGit()
         if (proj.project) setBackups(await api.listBackups())
+
+        const [tasks, orch, chks, cmds, bStats, bSum, mStat] = await Promise.all([
+          api.listAgentTasks(),
+          api.orchestratorStatus(),
+          api.listCheckpoints(),
+          api.listCommands(),
+          api.brainStats(),
+          api.brainSummary(),
+          api.mcpStatus(),
+        ])
+        setAgentTasks(tasks)
+        setOrchestratorSnap(orch)
+        setCheckpoints(chks)
+        if (cmds.length > 0) setSlashCommands(cmds)
+        setBrainStats(bStats)
+        setBrainSummary(bSum.summary)
+        setMcpStatuses(mStat)
       } catch (err) {
         notify(`Startup note: ${(err as Error).message}`)
       }
     })()
+
+    const unsubAgent = api.onAgentEvent((ev) => {
+      if (ev.type === "stream:token" && ev.delta) {
+        setAgentStream((prev) => prev + ev.delta)
+      } else if (ev.type === "task:update" && ev.task) {
+        const t = ev.task
+        setAgentTasks((prev) => [t, ...prev.filter((x) => x.id !== t.id)])
+        if (t.status === "running") {
+          setFoxMood(t.phase === "PLAN" ? "thinking" : "working")
+          setFoxStatus(`${t.phase}: ${t.agentRole}`)
+        } else if (t.status === "completed") {
+          setAgentStream("")
+          setFoxMood("happy")
+          setFoxStatus("Task completed!")
+          void api.listCheckpoints().then(setCheckpoints)
+        } else if (t.status === "failed") {
+          setAgentStream("")
+          setFoxMood("error")
+          setFoxStatus("Task hit an error")
+        }
+      } else if (ev.type === "file:changed") {
+        void api.listCheckpoints().then(setCheckpoints)
+      }
+    })
+    const unsubOrch = api.onOrchestratorEvent((snap) => setOrchestratorSnap(snap))
 
     const unsubChunk = api.onTerminalChunk(({ sessionId, text }) => {
       setTerminals((prev) =>
@@ -306,6 +393,8 @@ export default function App() {
       notify(`Dev server detected at ${url}`)
     })
     return () => {
+      unsubAgent()
+      unsubOrch()
       unsubChunk()
       unsubServer()
     }
@@ -784,6 +873,27 @@ export default function App() {
           </span>
         </div>
 
+        <div className="fc-mode-switcher" role="tablist" aria-label="Workspace mode">
+          {(
+            [
+              ["agent", "Agent"],
+              ["workspace", "Editor"],
+              ["manager", "Manager"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={section === id}
+              className={`fc-mode-btn ${section === id ? "fc-mode-btn--active" : ""}`}
+              onClick={() => setSection(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
         <button type="button" className="fc-cmd-trigger" onClick={() => setPaletteOpen(true)}>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <IconSearch size={13} /> Search commands or files...
@@ -800,12 +910,16 @@ export default function App() {
             <IconFolder size={13} />
             {project ? project.name : "Open"}
           </button>
-          <button type="button" className="fc-btn fc-btn--sm" onClick={() => setSplitEditor((s) => !s)} title="Split Editor (Ctrl+\)">
-            Split
-          </button>
-          <button type="button" className="fc-btn fc-btn--sm" onClick={() => setShowBuddy((s) => !s)}>
-            Fox
-          </button>
+          {section === "workspace" && (
+            <>
+              <button type="button" className="fc-btn fc-btn--sm" onClick={() => setSplitEditor((s) => !s)} title="Split Editor (Ctrl+\)">
+                Split
+              </button>
+              <button type="button" className="fc-btn fc-btn--sm" onClick={() => setShowBuddy((s) => !s)}>
+                Fox
+              </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -813,7 +927,9 @@ export default function App() {
       <nav className="fc-rail" aria-label="Main navigation">
         {(
           [
-            ["workspace", "Workspace", IconWorkspace],
+            ["agent", "Agent Mode", IconBot],
+            ["workspace", "Editor Mode", IconWorkspace],
+            ["manager", "Manager Mode", IconBlocks],
             ["projects", "Projects & Templates", IconFolder],
             ["git", "Git & GitHub", IconGit],
           ] as const
@@ -848,6 +964,135 @@ export default function App() {
 
       {/* Main Content */}
       <div className="fc-main">
+        {section === "agent" && (
+          <AgentModeView
+            tasks={agentTasks}
+            checkpoints={checkpoints}
+            commands={slashCommands}
+            streamText={agentStream}
+            mood={foxMood}
+            statusText={foxStatus}
+            hasProvider={Boolean(activeProvider)}
+            onOpenWizard={() => setWizardOpen(true)}
+            onRunPrompt={async (input, selectedAgentId) => {
+              if (!api) {
+                notify("Desktop IPC required to run autonomous agent tasks.")
+                return
+              }
+              if (input.startsWith("/")) {
+                const [cmd, ...rest] = input.split(/\s+/)
+                const res = await api.runSlashCommand(cmd.toLowerCase(), rest.join(" "))
+                notify(res.message.slice(0, 140))
+                setAgentTasks(await api.listAgentTasks())
+                setCheckpoints(await api.listCheckpoints())
+                if (project) setTree((await api.getActiveProject()).tree)
+                return
+              }
+              const res = await api.startAgentTask({ prompt: input, agentId: selectedAgentId || "coding" })
+              if (!res.ok && res.error) notify(res.error)
+              setAgentTasks(await api.listAgentTasks())
+              setCheckpoints(await api.listCheckpoints())
+              if (project) setTree((await api.getActiveProject()).tree)
+            }}
+            onCancel={async (taskId) => {
+              if (!api) return
+              await api.cancelAgentTask(taskId)
+              setAgentTasks(await api.listAgentTasks())
+              notify("Cancelled agent task")
+            }}
+            onResume={async (taskId) => {
+              if (!api) return
+              await api.resumeAgentTask(taskId)
+              setAgentTasks(await api.listAgentTasks())
+            }}
+            onReviewChange={async (checkpointId, relPath, decision) => {
+              if (!api) return
+              await api.reviewCheckpointChange(checkpointId, relPath, decision)
+              setCheckpoints(await api.listCheckpoints())
+              notify(`${decision === "accept" ? "Accepted" : "Reverted"} ${relPath}`)
+            }}
+            onRewind={async (checkpointId) => {
+              if (!api) return
+              const res = await api.rewindCheckpoint(checkpointId)
+              setCheckpoints(await api.listCheckpoints())
+              if (project) setTree((await api.getActiveProject()).tree)
+              notify(`Rewound "${res.label}"`)
+            }}
+            onOpenApproval={(apr) =>
+              setApproval({
+                title: apr.title,
+                detail: apr.detail,
+                risk: apr.risk,
+                onApprove: async () => {
+                  await api?.resolveAgentApproval(apr.id, true)
+                },
+                onReject: () => {
+                  void api?.resolveAgentApproval(apr.id, false)
+                },
+              })
+            }
+          />
+        )}
+
+        {section === "manager" && (
+          <ManagerModeView
+            orchestrator={orchestratorSnap}
+            brainStats={brainStats}
+            brainSummary={brainSummary}
+            brainHits={brainHits}
+            checkpoints={checkpoints}
+            mcpServers={mcpServers}
+            mcpStatuses={mcpStatuses}
+            onDispatchParallel={async (jobs) => {
+              if (!api) {
+                notify("Connect via desktop app to run parallel agents.")
+                return
+              }
+              const res = await api.dispatchParallelAgents(jobs)
+              if (!res.ok) notify(res.error || "Could not dispatch agents")
+              setOrchestratorSnap(await api.orchestratorStatus())
+              setAgentTasks(await api.listAgentTasks())
+            }}
+            onIndexBrain={async () => {
+              if (!api) return
+              const res = await api.brainIndex()
+              setBrainStats(res)
+              setBrainSummary(res.summary)
+              notify(`Indexed ${res.totalFiles} files (${res.skippedUnchanged} cached)`)
+            }}
+            onSearchBrain={async (q) => {
+              if (!api) return
+              setBrainHits(await api.brainSearch(q))
+            }}
+            onRewindCheckpoint={async (id) => {
+              if (!api) return
+              const res = await api.rewindCheckpoint(id)
+              setCheckpoints(await api.listCheckpoints())
+              notify(`Rewound "${res.label}"`)
+            }}
+            onSaveMcp={async (srv) => {
+              if (!api) return
+              setMcpServers(await api.saveMcpServer(srv))
+            }}
+            onDeleteMcp={async (id) => {
+              if (!api) return
+              setMcpServers(await api.deleteMcpServer(id))
+              setMcpStatuses(await api.mcpStatus())
+            }}
+            onConnectMcp={async (id) => {
+              if (!api) return
+              const res = await api.connectMcpServer(id)
+              setMcpStatuses(await api.mcpStatus())
+              notify(res.ok ? `MCP connected (${res.tools?.length || 0} tools)` : res.error || "MCP failed")
+            }}
+            onDisconnectMcp={async (id) => {
+              if (!api) return
+              await api.disconnectMcpServer(id)
+              setMcpStatuses(await api.mcpStatus())
+            }}
+          />
+        )}
+
         {section === "workspace" && (
           <div className="fc-workspace">
             {/* Explorer */}
@@ -1661,7 +1906,7 @@ export default function App() {
                 <div>
                   <strong>Data, Updates & Task History ({taskHistory.length})</strong>
                   <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                    Version {appInfo?.version || "2.0.0"} • Vault:{" "}
+                    Version {appInfo?.version || "3.0.0"} • Vault:{" "}
                     {appInfo?.safeStorageAvailable ? "OS Encrypted" : "Local"}
                     {updateInfo && (updateInfo.updateAvailable ? ` • v${updateInfo.latestVersion} available!` : " • Up to date")}
                   </div>
@@ -1906,7 +2151,7 @@ export default function App() {
         </div>
         <div className="fc-statusbar__group">
           <span>{activeProvider ? `${activeProvider.name} (${activeProvider.modelId})` : "No AI connected"}</span>
-          <span>v{appInfo?.version || "2.0.0"}</span>
+          <span>v{appInfo?.version || "3.0.0"}</span>
         </div>
       </footer>
 

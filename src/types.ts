@@ -1,10 +1,97 @@
 export type AutonomyMode = "manual" | "controlled" | "high"
 
 export type SidebarSection =
+  | "agent"
   | "workspace"
+  | "manager"
   | "projects"
   | "git"
   | "settings"
+
+export type AgentPhase =
+  | "UNDERSTAND"
+  | "PLAN"
+  | "INSPECT"
+  | "EXECUTE"
+  | "OBSERVE"
+  | "VERIFY"
+  | "FIX"
+  | "COMPLETE"
+
+export interface AgentTaskRecord {
+  id: string
+  prompt: string
+  agentRole: string
+  agentId: string
+  commandMode: string | null
+  projectRoot: string | null
+  checkpointId: string
+  status: "running" | "awaiting_approval" | "completed" | "failed" | "cancelled"
+  phase: AgentPhase
+  modifiedFiles: string[]
+  timeline: Array<{ phase: string; message: string; at: string }>
+  summary: string
+  error: string | null
+  pendingApproval?: { id: string; title: string; detail: string; risk: "low" | "medium" | "high" } | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CheckpointChange {
+  path: string
+  diff: string
+  beforeExisted: boolean
+  afterHash: string
+  status: "applied" | "accepted" | "rejected"
+  updatedAt: string
+}
+
+export interface CheckpointRecord {
+  id: string
+  label: string
+  taskId: string | null
+  createdAt: string
+  fileCount: number
+  changes: CheckpointChange[]
+}
+
+export interface BrainStats {
+  totalFiles: number
+  symbolsCount: number
+  importsCount: number
+  updatedAt: string | null
+}
+
+export interface BrainSearchHit {
+  path: string
+  score: number
+  symbols: string[]
+  imports: string[]
+  lines: number
+}
+
+export interface OrchestratorAgentState {
+  id: string
+  name: string
+  description: string
+  status: "idle" | "running" | "completed" | "error"
+  assignedTask: string | null
+  lastOutput: string
+  lastError: string | null
+  updatedAt: string | null
+}
+
+export interface OrchestratorSnapshot {
+  agents: OrchestratorAgentState[]
+  locks: Array<{ path: string; owner: string }>
+  activeCount: number
+  queuedCount: number
+}
+
+export interface SlashCommandDef {
+  command: string
+  description: string
+}
 
 export type BottomTab = "terminal" | "preview" | "diff" | "logs"
 
@@ -329,8 +416,45 @@ export interface FoxCodeBridge {
   deleteSkill: (id: string) => Promise<SkillItem[]>
   saveMcpServer: (srv: McpServerItem) => Promise<McpServerItem[]>
   deleteMcpServer: (id: string) => Promise<McpServerItem[]>
+  connectMcpServer: (id: string) => Promise<{ ok: boolean; tools?: Array<{ name: string; description?: string }>; error?: string }>
+  disconnectMcpServer: (id: string) => Promise<{ ok: boolean }>
+  mcpStatus: () => Promise<Array<{ id: string; connected: boolean; tools: Array<{ name: string; description?: string }>; logs: string[] }>>
+  onMcpLog: (cb: (payload: { serverId: string; line: string }) => void) => () => void
   saveMemory: (mem: MemoryItem) => Promise<MemoryItem[]>
   deleteMemory: (id: string) => Promise<MemoryItem[]>
+
+  // v3 Autonomous Agent Engine, Project Brain, Checkpoints, Orchestrator, Commands, Browser
+  brainIndex: () => Promise<BrainStats & { indexedFiles: number; skippedUnchanged: number; summary: string }>
+  brainStats: () => Promise<BrainStats>
+  brainSearch: (query: string) => Promise<BrainSearchHit[]>
+  brainSymbols: (query: string) => Promise<Array<{ path: string; symbol: string }>>
+  brainSummary: () => Promise<{ summary: string }>
+
+  listCheckpoints: () => Promise<CheckpointRecord[]>
+  rewindCheckpoint: (checkpointId: string) => Promise<{ ok: boolean; restored: string[]; deleted: string[]; label: string }>
+  reviewCheckpointChange: (checkpointId: string, relPath: string, decision: "accept" | "reject") => Promise<{ ok: boolean; change: CheckpointChange }>
+
+  listAgentTasks: () => Promise<AgentTaskRecord[]>
+  startAgentTask: (payload: { prompt: string; agentId?: string; commandMode?: string | null }) => Promise<{ ok: boolean; task?: AgentTaskRecord; reply?: string; error?: string }>
+  resumeAgentTask: (taskId: string) => Promise<{ ok: boolean; task?: AgentTaskRecord; reply?: string; error?: string }>
+  cancelAgentTask: (taskId: string) => Promise<{ ok: boolean; task?: AgentTaskRecord }>
+  resolveAgentApproval: (approvalId: string, approved: boolean) => Promise<{ ok: boolean }>
+  onAgentEvent: (cb: (ev: { type: string; task?: AgentTaskRecord; delta?: string; tool?: string; ok?: boolean; approvalId?: string; title?: string; detail?: string; risk?: "low" | "medium" | "high" }) => void) => () => void
+
+  orchestratorStatus: () => Promise<OrchestratorSnapshot>
+  dispatchParallelAgents: (jobs: Array<{ agentId: string; prompt: string }>) => Promise<{ ok: boolean; results?: unknown[]; error?: string }>
+  onOrchestratorEvent: (cb: (snap: OrchestratorSnapshot) => void) => () => void
+
+  listCommands: () => Promise<SlashCommandDef[]>
+  runSlashCommand: (command: string, args?: string) => Promise<{ ok: boolean; kind: string; message: string; task?: AgentTaskRecord }>
+
+  browserStatus: () => Promise<{ available: boolean; reason?: string }>
+  browserNavigate: (url: string) => Promise<{ ok: boolean; url: string; title: string; consoleLogs: string[]; networkErrors: string[] }>
+  browserClick: (selector: string) => Promise<{ ok: boolean }>
+  browserType: (selector: string, text: string) => Promise<{ ok: boolean }>
+  browserSnapshot: () => Promise<{ ok: boolean; url: string; text: string; screenshotBase64: string; consoleLogs: string[]; networkErrors: string[] }>
+  browserClose: () => Promise<{ ok: boolean }>
+  gitConflicts: () => Promise<string[]>
 }
 
 declare global {

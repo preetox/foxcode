@@ -1,7 +1,7 @@
 {
   "name": "foxcode",
-  "version": "2.0.0",
-  "description": "FOXCODE — Free, open-source, local-first AI coding desktop environment with your animated Fox coding buddy.",
+  "version": "3.0.0",
+  "description": "FOXCODE — Autonomous local-first AI coding IDE with Agent Engine, Project Brain, Multi-Agent Orchestrator, and Fox companion.",
   "productName": "FOXCODE",
   "author": "Harshu",
   "homepage": "https://github.com/preetox/foxcode",
@@ -59,6 +59,7 @@
     "linux": {
       "icon": "assets/icon.png",
       "category": "Development",
+      "maintainer": "Harshu <preetox@users.noreply.github.com>",
       "target": [
         "AppImage",
         "deb"

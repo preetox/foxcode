@@ -37,6 +37,12 @@ FOXCODE runs directly on your machine with a calm, minimal desktop interface bui
 
 ---
 
+## Three Primary Modes
+
+- **Agent Mode** — Autonomous development loop (`UNDERSTAND → PLAN → INSPECT → EXECUTE → OBSERVE → VERIFY → FIX → COMPLETE`) with streaming responses, live Fox companion, approval gates, 12 slash commands (`/plan`, `/code`, `/fix`, `/debug`, `/test`, `/review`, `/explain`, `/refactor`, `/audit`, `/deploy`, `/undo`, `/compact`), and file-level **Accept / Reject** diff review + checkpoint rewind.
+- **Editor Mode** — Offline Monaco Editor with tabs, Split Editor (`Ctrl+\`), Explorer, autosave, Fox coding buddy sidebar, multi-session terminal, and Live Preview.
+- **Manager Mode** — Multi-agent orchestration across 6 specialized agents (`Coding`, `Debugging`, `Research`, `Testing`, `Security`, `Browser`) with conflict-safe file write locks, **Project Brain** incremental indexing & symbol search, checkpoint history, and live **MCP server** connections (stdio JSON-RPC & HTTP).
+
 ## Features
 
 - **First-Launch AI Setup Wizard** — Enter your **API Endpoint / Base URL** and **API Key**. FOXCODE automatically detects OpenAI, Claude (Anthropic), Gemini, OpenRouter, Groq, DeepSeek, Ollama, LM Studio, or OpenAI-compatible servers, validates authentication and TLS connectivity, and automatically picks the best compatible model.

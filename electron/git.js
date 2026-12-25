@@ -163,12 +163,20 @@ function cloneRepository(cloneUrl, parentDir) {
   })
 }
 
+async function detectConflicts(cwd) {
+  if (!cwd) return []
+  const res = await runGit(cwd, ["diff", "--name-only", "--diff-filter=U"])
+  if (!res.ok) return []
+  return res.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+}
+
 module.exports = {
   runGit,
   getStatus,
   getDiff,
   getBranches,
   getLog,
+  detectConflicts,
   verifyGitHubToken,
   listGitHubRepos,
   cloneRepository,
