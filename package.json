@@ -1,7 +1,7 @@
 {
   "name": "foxcode",
-  "version": "1.0.2",
-  "description": "FOXCODE: A free, open-source, local-first autonomous AI development environment",
+  "version": "2.0.0",
+  "description": "FOXCODE — Free, open-source, local-first AI coding desktop environment with your animated Fox coding buddy.",
   "productName": "FOXCODE",
   "author": "Harshu",
   "homepage": "https://github.com/preetox/foxcode",
@@ -17,12 +17,14 @@
   "build": {
     "appId": "com.harshu.foxcode",
     "productName": "FOXCODE",
+    "copyright": "Copyright © 2026 Harshu",
     "directories": {
       "output": "release"
     },
     "files": [
       "dist/**/*",
       "assets/**/*",
+      "electron/**/*",
       "main.js",
       "src/preload.js",
       "package.json"
@@ -36,10 +38,15 @@
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
       "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "FOXCODE",
       "installerIcon": "assets/icon.ico",
       "uninstallerIcon": "assets/icon.ico",
-      "installerHeaderIcon": "assets/icon.ico"
+      "installerHeaderIcon": "assets/icon.ico",
+      "deleteAppDataOnUninstall": false
     },
     "mac": {
       "icon": "assets/icon.png",
@@ -48,28 +55,40 @@
         "dmg",
         "zip"
       ]
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "category": "Development",
+      "target": [
+        "AppImage",
+        "deb"
+      ]
     }
   },
   "scripts": {
-    "vite": "vite",
-    "dev": "vite dev",
+    "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "electron": "electron .",
-    "electron:serve": "vite dev -- --port 1420 && electron ."
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "verify": "npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {
-    "react": "^18.3.0",
-    "react-dom": "^18.3.0",
-    "react-router-dom": "^6.22.1"
+    "monaco-editor": "^0.52.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^20.12.0",
-    "@types/react": "^18.3.3",
-    "@types/react-dom": "^18.3.0",
-    "@vitejs/plugin-react": "^4.2.1",
-    "typescript": "^5.4.5",
-    "vite": "^5.2.8",
-    "electron": "^32.0.0"
+    "@types/node": "^20.17.10",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^32.2.7",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
   }
 }

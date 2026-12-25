@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import FoxCodeLogo from "./FoxCodeLogo"
+import FoxBuddy from "./components/FoxBuddy"
+import SetupWizard from "./components/SetupWizard"
+import MonacoCodeEditor from "./components/MonacoCodeEditor"
 import { CommandPalette, type CommandAction } from "./components/CommandPalette"
 import { FileTree } from "./components/FileTree"
 import {
   IconBlocks,
-  IconBot,
   IconCheck,
   IconClose,
-  IconCpu,
   IconFile,
   IconFolder,
   IconGit,
@@ -23,26 +24,37 @@ import {
 } from "./components/Icons"
 import type {
   AutonomyMode,
+  BackupEntry,
   BottomTab,
   ChatMessage,
   FileTreeNode,
   FoxCodeSettings,
+  FoxMood,
+  GitCommitEntry,
+  GitHubAccount,
+  GitHubRepo,
   GitStatusResult,
   McpServerItem,
   MemoryItem,
   ProjectSummary,
-  ProviderKind,
+  ProjectTemplate,
   ProviderProfile,
   SidebarSection,
   SkillItem,
+  TaskHistoryEntry,
+  TerminalSession,
+  UpdateCheckResult,
 } from "./types"
 
 const DEFAULT_SETTINGS: FoxCodeSettings = {
-  autonomyMode: "manual",
+  autonomyMode: "controlled",
   theme: "dark",
   onboardingCompleted: false,
   activeProviderId: null,
   activeAgentRole: "Developer Agent",
+  autosaveEnabled: true,
+  autosaveDelayMs: 700,
+  fontSize: 13,
   permissions: {
     filesystemRead: true,
     filesystemWrite: true,
@@ -51,30 +63,17 @@ const DEFAULT_SETTINGS: FoxCodeSettings = {
     gitWrite: false,
     network: true,
     deploy: false,
+    sensitiveFiles: false,
   },
 }
 
-const PROVIDER_DEFAULTS: Record<
-  ProviderKind,
-  { label: string; baseUrl: string; modelId: string; authScheme: ProviderProfile["authScheme"]; needsKey: boolean }
-> = {
-  openai: { label: "OpenAI", baseUrl: "https://api.openai.com/v1", modelId: "gpt-4o-mini", authScheme: "bearer", needsKey: true },
-  anthropic: { label: "Anthropic", baseUrl: "https://api.anthropic.com/v1", modelId: "claude-3-5-sonnet-latest", authScheme: "x-api-key", needsKey: true },
-  gemini: { label: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", modelId: "gemini-2.0-flash", authScheme: "query-key", needsKey: true },
-  openrouter: { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", modelId: "openai/gpt-4o-mini", authScheme: "bearer", needsKey: true },
-  ollama: { label: "Ollama (Local)", baseUrl: "http://localhost:11434", modelId: "llama3.2", authScheme: "none", needsKey: false },
-  lmstudio: { label: "LM Studio (Local)", baseUrl: "http://localhost:1234/v1", modelId: "local-model", authScheme: "none", needsKey: false },
-  custom: { label: "Custom OpenAI-Compatible", baseUrl: "http://localhost:8080/v1", modelId: "custom-model", authScheme: "bearer", needsKey: false },
+interface PendingApproval {
+  title: string
+  detail: string
+  risk?: "low" | "medium" | "high"
+  onApprove: () => Promise<void>
+  onReject?: () => void
 }
-
-const AGENT_ROLES = [
-  { name: "Architect Agent", desc: "Plans module structure, IPC contracts, and clean boundaries." },
-  { name: "Developer Agent", desc: "Implements features, writes TypeScript/React/Node code, and edits files." },
-  { name: "Debugger Agent", desc: "Inspects stack traces, terminal logs, and isolates root causes." },
-  { name: "Tester Agent", desc: "Runs builds, typechecks, and automated test suites honestly." },
-  { name: "Security Reviewer", desc: "Audits permissions, path safety, secret handling, and IPC." },
-  { name: "DevOps Agent", desc: "Prepares Git commits, GitHub Actions, Cloudflare, or Vercel configs." },
-]
 
 export default function App() {
   const api = window.foxcode
@@ -82,489 +81,703 @@ export default function App() {
 
   const [section, setSection] = useState<SidebarSection>("workspace")
   const [bottomTab, setBottomTab] = useState<BottomTab>("terminal")
+  const [bottomHeight, setBottomHeight] = useState(215)
   const [bottomCollapsed, setBottomCollapsed] = useState(false)
-  const [showInspector, setShowInspector] = useState(true)
+  const [explorerWidth, setExplorerWidth] = useState(228)
+  const [buddyWidth, setBuddyWidth] = useState(330)
+  const [showBuddy, setShowBuddy] = useState(true)
+  const [splitEditor, setSplitEditor] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const [toast, setToast] = useState<string | null>(null)
+  const [wizardOpen, setWizardOpen] = useState(false)
+  const [toasts, setToasts] = useState<Array<{ id: number; text: string }>>([])
 
   const [settings, setSettings] = useState<FoxCodeSettings>(DEFAULT_SETTINGS)
-  const [appInfo, setAppInfo] = useState<{ version: string; platform: string; userDataPath: string; safeStorageAvailable: boolean } | null>(null)
+  const [appInfo, setAppInfo] = useState<{
+    version: string
+    platform: string
+    userDataPath: string
+    safeStorageAvailable: boolean
+    isPackaged: boolean
+  } | null>(null)
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null)
 
-  // Project & Files
+  // Project, Files & Multi-Tab Editor
   const [project, setProject] = useState<ProjectSummary | null>(null)
   const [tree, setTree] = useState<FileTreeNode[]>([])
   const [recentProjects, setRecentProjects] = useState<string[]>([])
-  const [activeFile, setActiveFile] = useState<string | null>(null)
-  const [editorText, setEditorText] = useState<string>("")
-  const [savedText, setSavedText] = useState<string>("")
-  const [modifiedFiles, setModifiedFiles] = useState<string[]>([])
-  const [fileSearchQuery, setFileSearchQuery] = useState("")
-  const [fileSearchResults, setFileSearchResults] = useState<Array<{ path: string; line: number; text: string }>>([])
-  const [newFileName, setNewFileName] = useState("")
+  const [templates, setTemplates] = useState<ProjectTemplate[]>([
+    { id: "static-web", label: "Static Web App (HTML/CSS/JS)", description: "Zero-dependency responsive web page with dark theme." },
+    { id: "node-api", label: "Node.js HTTP API", description: "Zero-dependency Node.js JSON REST API." },
+    { id: "python-starter", label: "Python Starter App", description: "Clean Python project with entry script and README." },
+  ])
+  const [newTplId, setNewTplId] = useState("static-web")
+  const [newTplName, setNewTplName] = useState("my-foxcode-app")
+  const [openTabs, setOpenTabs] = useState<string[]>([])
+  const [activeTab, setActiveTab] = useState<string | null>(null)
+  const [secondaryTab, setSecondaryTab] = useState<string | null>(null)
+  const [buffers, setBuffers] = useState<Record<string, string>>({})
+  const [savedBuffers, setSavedBuffers] = useState<Record<string, string>>({})
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty">("saved")
+  const [cursorPos, setCursorPos] = useState({ line: 1, column: 1 })
+  const [fileSearch, setFileSearch] = useState("")
+  const [searchHits, setSearchHits] = useState<Array<{ path: string; line: number; text: string }>>([])
+  const [newFilePath, setNewFilePath] = useState("")
+  const [backups, setBackups] = useState<BackupEntry[]>([])
 
-  // Terminal
+  // Terminal (Multi-Session)
+  const [terminals, setTerminals] = useState<TerminalSession[]>([])
+  const [activeTermId, setActiveTermId] = useState<string>("")
   const [termInput, setTermInput] = useState("")
-  const [termOutput, setTermOutput] = useState<string>("FOXCODE Terminal ready. Select a project folder and enter any shell command.\n")
-  const [termRunning, setTermRunning] = useState(false)
-  const [logs, setLogs] = useState<string[]>([])
-  const termEndRef = useRef<HTMLDivElement>(null)
+  const [lastErrorHint, setLastErrorHint] = useState<string | null>(null)
+  const termScrollRef = useRef<HTMLDivElement>(null)
 
-  // Preview
+  // Live Preview
   const [previewUrl, setPreviewUrl] = useState("http://localhost:5173")
   const [loadedPreviewUrl, setLoadedPreviewUrl] = useState("")
+  const [previewKey, setPreviewKey] = useState(0)
 
-  // Git
+  // Logs & Git & GitHub
+  const [logs, setLogs] = useState<string[]>([])
   const [gitStatus, setGitStatus] = useState<GitStatusResult | null>(null)
-  const [gitDiffText, setGitDiffText] = useState("")
-  const [commitMessage, setCommitMessage] = useState("")
+  const [gitDiff, setGitDiff] = useState("")
+  const [gitBranches, setGitBranches] = useState<{ current: string; branches: string[] }>({ current: "", branches: [] })
+  const [gitLogEntries, setGitLogEntries] = useState<GitCommitEntry[]>([])
+  const [commitMsg, setCommitMsg] = useState("")
+  const [newBranchName, setNewBranchName] = useState("")
+  const [githubAccount, setGithubAccount] = useState<GitHubAccount | null>(null)
+  const [githubTokenInput, setGithubTokenInput] = useState("")
+  const [githubRepos, setGithubRepos] = useState<GitHubRepo[]>([])
 
-  // Providers & AI Chat
+  // Providers, Fox Buddy & AI Chat
   const [providers, setProviders] = useState<ProviderProfile[]>([])
-  const [localModelsInfo, setLocalModelsInfo] = useState<{
-    ollama: { running: boolean; models: string[] }
-    lmstudio: { running: boolean; models: string[] }
-  } | null>(null)
+  const [foxMood, setFoxMood] = useState<FoxMood>("idle")
+  const [foxStatus, setFoxStatus] = useState("Ready to help you build")
+  const [foxNudge, setFoxNudge] = useState<string | null>(null)
   const [chatInput, setChatInput] = useState("")
   const [chatBusy, setChatBusy] = useState(false)
+  const [taskHistory, setTaskHistory] = useState<TaskHistoryEntry[]>([])
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: "welcome",
       role: "assistant",
       timestamp: new Date().toLocaleTimeString(),
       content:
-        "Welcome to FOXCODE. Open a project folder on the left or configure a local/API AI provider in Providers to start coding. Every file write or shell command respects your selected Autonomy Mode.",
+        "Hey! I'm Fox, your local-first coding buddy. Open a project folder or pick a starter template, and ask me to explain, write, debug, or build anything.",
     },
   ])
 
-  // Provider form
-  const [provKind, setProvKind] = useState<ProviderKind>("openai")
-  const [provName, setProvName] = useState("OpenAI")
-  const [provBaseUrl, setProvBaseUrl] = useState(PROVIDER_DEFAULTS.openai.baseUrl)
-  const [provModel, setProvModel] = useState(PROVIDER_DEFAULTS.openai.modelId)
-  const [provKey, setProvKey] = useState("")
-  const [provAuth, setProvAuth] = useState<ProviderProfile["authScheme"]>("bearer")
-
   // Skills, MCP, Memory
   const [skills, setSkills] = useState<SkillItem[]>([])
-  const [newSkillName, setNewSkillName] = useState("")
-  const [newSkillDesc, setNewSkillDesc] = useState("")
-  const [newSkillPrompt, setNewSkillPrompt] = useState("")
   const [mcpServers, setMcpServers] = useState<McpServerItem[]>([])
-  const [newMcpName, setNewMcpName] = useState("")
-  const [newMcpCmd, setNewMcpCmd] = useState("")
   const [memories, setMemories] = useState<MemoryItem[]>([])
   const [newMemTitle, setNewMemTitle] = useState("")
   const [newMemBody, setNewMemBody] = useState("")
 
-  // Pending approval action (used in Manual / Controlled mode)
-  const [pendingApproval, setPendingApproval] = useState<{
-    title: string
-    detail: string
-    onApprove: () => Promise<void>
-  } | null>(null)
+  // Approval dialog
+  const [approval, setApproval] = useState<PendingApproval | null>(null)
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg)
-    setLogs((prev) => [`[${new Date().toLocaleTimeString()}] ${msg}`, ...prev].slice(0, 120))
+  // Resizing refs
+  const autosaveTimer = useRef<number | null>(null)
+
+  const notify = useCallback((text: string) => {
+    const id = Date.now() + Math.random()
+    setToasts((prev) => [...prev.slice(-3), { id, text }])
+    setLogs((prev) => [`[${new Date().toLocaleTimeString()}] ${text}`, ...prev].slice(0, 150))
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3600)
   }, [])
-
-  useEffect(() => {
-    if (!toast) return
-    const t = setTimeout(() => setToast(null), 3500)
-    return () => clearTimeout(t)
-  }, [toast])
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", settings.theme)
   }, [settings.theme])
-
-  // Initial load from Electron main process
-  useEffect(() => {
-    if (!api) return
-    ;(async () => {
-      try {
-        const [info, st, projState, provList] = await Promise.all([
-          api.getAppInfo(),
-          api.getState(),
-          api.getActiveProject(),
-          api.getProviders(),
-        ])
-        setAppInfo(info)
-        setSettings(st.settings)
-        setSkills(st.skills)
-        setMcpServers(st.mcpServers)
-        setMemories(st.memories)
-        setProject(projState.project)
-        setTree(projState.tree)
-        setRecentProjects(projState.recentProjects || [])
-        setProviders(provList)
-        if (projState.project?.hasGit) {
-          const gs = await api.gitStatus()
-          setGitStatus(gs)
-        }
-      } catch (err) {
-        notify(`Init warning: ${(err as Error).message}`)
-      }
-    })()
-
-    const unsub = api.onTerminalChunk((chunk) => {
-      setTermOutput((prev) => prev + chunk.text)
-    })
-    return unsub
-  }, [api, notify])
-
-  useEffect(() => {
-    termEndRef.current?.scrollIntoView({ behavior: "smooth" })
-  }, [termOutput])
-
-  const isDirty = activeFile !== null && editorText !== savedText
-
-  const handleOpenProject = useCallback(async () => {
-    if (!api) {
-      notify("Desktop Electron bridge unavailable in browser preview mode.")
-      return
-    }
-    const res = await api.openProject()
-    if (!res.canceled && res.project) {
-      setProject(res.project)
-      setTree(res.tree)
-      setActiveFile(null)
-      setEditorText("")
-      setSavedText("")
-      const projInfo = await api.getActiveProject()
-      setRecentProjects(projInfo.recentProjects)
-      if (res.project.hasGit) {
-        setGitStatus(await api.gitStatus())
-      } else {
-        setGitStatus(null)
-      }
-      notify(`Opened project: ${res.project.name} (${res.project.framework})`)
-    }
-  }, [api, notify])
-
-  const handleLoadRecent = useCallback(
-    async (dirPath: string) => {
-      if (!api) return
-      try {
-        const res = await api.loadProjectPath(dirPath)
-        setProject(res.project)
-        setTree(res.tree)
-        setActiveFile(null)
-        setEditorText("")
-        setSavedText("")
-        if (res.project?.hasGit) setGitStatus(await api.gitStatus())
-        notify(`Loaded ${res.project?.name}`)
-        setSection("workspace")
-      } catch (err) {
-        notify((err as Error).message)
-      }
-    },
-    [api, notify]
-  )
-
-  const handleSelectFile = useCallback(
-    async (relPath: string) => {
-      if (!api) return
-      try {
-        const res = await api.readFile(relPath)
-        setActiveFile(relPath)
-        setEditorText(res.content)
-        setSavedText(res.content)
-      } catch (err) {
-        notify(`Could not open ${relPath}: ${(err as Error).message}`)
-      }
-    },
-    [api, notify]
-  )
-
-  const performSaveFile = useCallback(async () => {
-    if (!api || !activeFile) return
-    const res = await api.writeFile(activeFile, editorText)
-    if (res.ok) {
-      setSavedText(editorText)
-      setModifiedFiles((prev) => (prev.includes(activeFile) ? prev : [...prev, activeFile]))
-      notify(`Saved ${activeFile}${res.backupPath ? " (backup created)" : ""}`)
-      if (project?.hasGit) setGitStatus(await api.gitStatus())
-    }
-  }, [api, activeFile, editorText, notify, project?.hasGit])
-
-  const handleSaveFile = useCallback(() => {
-    if (!activeFile) return
-    if (settings.autonomyMode === "manual") {
-      setPendingApproval({
-        title: `Write File: ${activeFile}`,
-        detail: "Manual mode requires confirmation before modifying files on disk. A backup snapshot will be created automatically.",
-        onApprove: performSaveFile,
-      })
-      return
-    }
-    void performSaveFile()
-  }, [activeFile, performSaveFile, settings.autonomyMode])
-
-  const handleCreateFile = async () => {
-    if (!api || !newFileName.trim()) return
-    try {
-      await api.createFile(newFileName.trim(), "")
-      const proj = await api.getActiveProject()
-      setTree(proj.tree)
-      await handleSelectFile(newFileName.trim())
-      setNewFileName("")
-      notify(`Created ${newFileName.trim()}`)
-    } catch (err) {
-      notify((err as Error).message)
-    }
-  }
-
-  const handleSearchFiles = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!api || !fileSearchQuery.trim()) return
-    const hits = await api.searchFiles(fileSearchQuery)
-    setFileSearchResults(hits)
-  }
-
-  const performRunCommand = useCallback(
-    async (cmd: string) => {
-      if (!api || !cmd.trim()) return
-      setBottomCollapsed(false)
-      setBottomTab("terminal")
-      setTermRunning(true)
-      setTermOutput((prev) => `${prev}\n$ ${cmd}\n`)
-      const res = await api.runCommand(cmd)
-      setTermRunning(false)
-      setTermOutput((prev) => `${prev}[exit ${res.exitCode ?? "?"} in ${res.durationMs}ms]\n`)
-      if (project?.hasGit) {
-        setGitStatus(await api.gitStatus())
-      }
-    },
-    [api, project?.hasGit]
-  )
-
-  const handleRunTerminal = (e: React.FormEvent) => {
-    e.preventDefault()
-    const cmd = termInput.trim()
-    if (!cmd) return
-    setTermInput("")
-    if (settings.autonomyMode === "manual") {
-      setPendingApproval({
-        title: "Run Terminal Command",
-        detail: `Shell command: ${cmd}`,
-        onApprove: () => performRunCommand(cmd),
-      })
-      return
-    }
-    void performRunCommand(cmd)
-  }
-
-  const handleChangeAutonomy = async (mode: AutonomyMode) => {
-    setSettings((prev) => ({ ...prev, autonomyMode: mode }))
-    if (api) {
-      const updated = await api.updateSettings({ autonomyMode: mode })
-      setSettings(updated)
-    }
-    notify(`Autonomy mode switched to ${mode.toUpperCase()}`)
-  }
-
-  const handleToggleTheme = async () => {
-    const next = settings.theme === "dark" ? "light" : "dark"
-    setSettings((prev) => ({ ...prev, theme: next }))
-    if (api) await api.updateSettings({ theme: next })
-  }
-
-  const handleTogglePermission = async (key: keyof FoxCodeSettings["permissions"]) => {
-    const nextPerms = { ...settings.permissions, [key]: !settings.permissions[key] }
-    setSettings((prev) => ({ ...prev, permissions: nextPerms }))
-    if (api) await api.updateSettings({ permissions: nextPerms })
-  }
 
   const activeProvider = useMemo(
     () => providers.find((p) => p.id === settings.activeProviderId) || providers[0] || null,
     [providers, settings.activeProviderId]
   )
 
-  const handleSaveProvider = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const refreshGit = useCallback(async () => {
     if (!api) return
-    const saved = await api.saveProvider({
-      name: provName,
-      kind: provKind,
-      baseUrl: provBaseUrl,
-      modelId: provModel,
-      authScheme: provAuth,
-      apiKey: provKey,
-      isDefault: providers.length === 0,
+    const [st, df, br, lg] = await Promise.all([api.gitStatus(), api.gitDiff(), api.gitBranches(), api.gitLog()])
+    setGitStatus(st)
+    setGitDiff(df.diff)
+    setGitBranches(br)
+    setGitLogEntries(lg)
+  }, [api])
+
+  const openFileTab = useCallback(
+    async (relPath: string, openInSecondary = false) => {
+      if (!api) return
+      try {
+        if (buffers[relPath] === undefined) {
+          const res = await api.readFile(relPath)
+          setBuffers((prev) => ({ ...prev, [relPath]: res.content }))
+          setSavedBuffers((prev) => ({ ...prev, [relPath]: res.content }))
+        }
+        setOpenTabs((prev) => {
+          const next = prev.includes(relPath) ? prev : [...prev, relPath]
+          void api.saveTabs(next, openInSecondary ? activeTab : relPath)
+          return next
+        })
+        if (openInSecondary) {
+          setSecondaryTab(relPath)
+          setSplitEditor(true)
+        } else {
+          setActiveTab(relPath)
+        }
+        setSection("workspace")
+      } catch (err) {
+        setFoxMood("error")
+        setFoxStatus("Couldn't open that file")
+        notify((err as Error).message)
+      }
+    },
+    [api, buffers, activeTab, notify]
+  )
+
+  // Load initial persisted state from Electron
+  useEffect(() => {
+    if (!api) return
+    ;(async () => {
+      try {
+        const [info, st, proj, provs, tpls, terms] = await Promise.all([
+          api.getAppInfo(),
+          api.getState(),
+          api.getActiveProject(),
+          api.getProviders(),
+          api.listTemplates(),
+          api.listTerminals(),
+        ])
+        setAppInfo(info)
+        setSettings(st.settings)
+        setSkills(st.skills)
+        setMcpServers(st.mcpServers)
+        setMemories(st.memories)
+        setTaskHistory(st.taskHistory || [])
+        setGithubAccount(st.githubAccount || null)
+        setProject(proj.project)
+        setTree(proj.tree)
+        setRecentProjects(proj.recentProjects || [])
+        setProviders(provs)
+        setTemplates(tpls)
+        setTerminals(terms)
+        if (terms[0]) setActiveTermId(terms[0].id)
+
+        // Show setup popup on first launch if no provider is configured yet
+        if (!st.settings.onboardingCompleted && provs.length === 0) {
+          setWizardOpen(true)
+        }
+
+        // Restore previously open editor tabs gracefully
+        if (proj.project && Array.isArray(st.openTabs) && st.openTabs.length > 0) {
+          const restoredTabs: string[] = []
+          const restoredBufs: Record<string, string> = {}
+          for (const rel of st.openTabs.slice(0, 8)) {
+            try {
+              const r = await api.readFile(rel)
+              restoredTabs.push(rel)
+              restoredBufs[rel] = r.content
+            } catch {}
+          }
+          if (restoredTabs.length > 0) {
+            setOpenTabs(restoredTabs)
+            setBuffers(restoredBufs)
+            setSavedBuffers(restoredBufs)
+            setActiveTab(st.activeTab && restoredTabs.includes(st.activeTab) ? st.activeTab : restoredTabs[0])
+          }
+        }
+
+        if (proj.project?.hasGit) await refreshGit()
+        if (proj.project) setBackups(await api.listBackups())
+      } catch (err) {
+        notify(`Startup note: ${(err as Error).message}`)
+      }
+    })()
+
+    const unsubChunk = api.onTerminalChunk(({ sessionId, text }) => {
+      setTerminals((prev) =>
+        prev.map((t) => (t.id === sessionId ? { ...t, output: (t.output + text).slice(-50000) } : t))
+      )
     })
-    const list = await api.getProviders()
-    setProviders(list)
-    setSettings((prev) => ({ ...prev, activeProviderId: prev.activeProviderId || saved.id }))
-    setProvKey("")
-    notify(`Saved provider "${saved.name}" (key encrypted via OS vault)`)
+    const unsubServer = api.onServerDetected(({ url }) => {
+      setPreviewUrl(url)
+      setLoadedPreviewUrl(url)
+      setFoxMood("happy")
+      setFoxStatus(`Preview ready at ${url}`)
+      notify(`Dev server detected at ${url}`)
+    })
+    return () => {
+      unsubChunk()
+      unsubServer()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api])
+
+  // Gentle Fox nudge when no AI provider is connected
+  useEffect(() => {
+    if (providers.length === 0) {
+      setFoxNudge("Connect your AI provider so I can help write, debug, and refactor code.")
+    } else if (!project) {
+      setFoxNudge("Open a project folder or start from a template to unlock editing and live preview.")
+    } else {
+      setFoxNudge(null)
+    }
+  }, [providers.length, project])
+
+  // Save a file buffer to disk with backup snapshot
+  const saveFileBuffer = useCallback(
+    async (relPath: string, content: string, silent = false) => {
+      if (!api || !relPath) return
+      try {
+        setSaveState("saving")
+        await api.writeFile(relPath, content, !silent)
+        setSavedBuffers((prev) => ({ ...prev, [relPath]: content }))
+        setSaveState("saved")
+        if (!silent) {
+          notify(`Saved ${relPath}`)
+          setFoxMood("happy")
+          setFoxStatus(`Saved ${relPath.split("/").pop()}`)
+          setTimeout(() => setFoxMood("idle"), 1600)
+        }
+        if (project?.hasGit) void refreshGit()
+      } catch (err) {
+        setSaveState("dirty")
+        setFoxMood("error")
+        setFoxStatus("Save failed")
+        notify((err as Error).message)
+      }
+    },
+    [api, notify, project?.hasGit, refreshGit]
+  )
+
+  const handleBufferChange = useCallback(
+    (relPath: string, nextValue: string) => {
+      setBuffers((prev) => ({ ...prev, [relPath]: nextValue }))
+      setSaveState("dirty")
+      if (!settings.autosaveEnabled || !api) return
+      if (autosaveTimer.current) window.clearTimeout(autosaveTimer.current)
+      autosaveTimer.current = window.setTimeout(() => {
+        void saveFileBuffer(relPath, nextValue, true)
+      }, settings.autosaveDelayMs || 700)
+    },
+    [api, saveFileBuffer, settings.autosaveEnabled, settings.autosaveDelayMs]
+  )
+
+  const closeTab = (relPath: string) => {
+    const next = openTabs.filter((t) => t !== relPath)
+    setOpenTabs(next)
+    const nextActive = activeTab === relPath ? next[next.length - 1] || null : activeTab
+    setActiveTab(nextActive)
+    if (secondaryTab === relPath) setSecondaryTab(null)
+    void api?.saveTabs(next, nextActive)
   }
 
-  const handleDetectLocal = async () => {
-    if (!api) return
-    const found = await api.detectLocalModels()
-    setLocalModelsInfo(found)
-    if (found.ollama.running && found.ollama.models.length > 0) {
-      await api.saveProvider({
-        name: `Ollama (${found.ollama.models[0]})`,
-        kind: "ollama",
-        baseUrl: "http://localhost:11434",
-        modelId: found.ollama.models[0],
-        authScheme: "none",
-        isDefault: providers.length === 0,
-      })
-      setProviders(await api.getProviders())
-      notify(`Detected Ollama with ${found.ollama.models.length} model(s)`)
-    } else if (found.lmstudio.running && found.lmstudio.models.length > 0) {
-      await api.saveProvider({
-        name: `LM Studio (${found.lmstudio.models[0]})`,
-        kind: "lmstudio",
-        baseUrl: "http://localhost:1234/v1",
-        modelId: found.lmstudio.models[0],
-        authScheme: "none",
-        isDefault: providers.length === 0,
-      })
-      setProviders(await api.getProviders())
-      notify(`Detected LM Studio with ${found.lmstudio.models.length} model(s)`)
-    } else {
-      notify("No local Ollama (11434) or LM Studio (1234) server detected")
+  const handleOpenProject = useCallback(async () => {
+    if (!api) {
+      notify("Open FOXCODE desktop app to browse local folders.")
+      return
+    }
+    const res = await api.openProject()
+    if (!res.canceled && res.project) {
+      setProject(res.project)
+      setTree(res.tree)
+      setOpenTabs([])
+      setActiveTab(null)
+      setBuffers({})
+      setSavedBuffers({})
+      const pInfo = await api.getActiveProject()
+      setRecentProjects(pInfo.recentProjects)
+      setBackups(await api.listBackups())
+      if (res.project.hasGit) await refreshGit()
+      else setGitStatus(null)
+      setFoxMood("happy")
+      setFoxStatus(`Loaded ${res.project.name}`)
+      notify(`Opened ${res.project.name} (${res.project.framework})`)
+      setSection("workspace")
+    }
+  }, [api, notify, refreshGit])
+
+  const handleCreateFromTemplate = async () => {
+    if (!api || !newTplName.trim()) return
+    try {
+      const res = await api.createFromTemplate({ templateId: newTplId, folderName: newTplName.trim() })
+      if (!res.canceled && res.project) {
+        setProject(res.project)
+        setTree(res.tree || [])
+        setOpenTabs([])
+        setActiveTab(null)
+        setBuffers({})
+        setSavedBuffers({})
+        const pInfo = await api.getActiveProject()
+        setRecentProjects(pInfo.recentProjects)
+        setFoxMood("happy")
+        setFoxStatus(`Created ${res.project.name}!`)
+        notify(`Project "${res.project.name}" created from template`)
+        setSection("workspace")
+      }
+    } catch (err) {
+      notify((err as Error).message)
     }
   }
 
-  const handleSendChat = async (e: React.FormEvent) => {
+  const activeTerminal = terminals.find((t) => t.id === activeTermId) || terminals[0] || null
+
+  const executeTerminalCommand = useCallback(
+    async (cmd: string, sessionId?: string) => {
+      if (!api || !cmd.trim()) return
+      const targetId = sessionId || activeTerminal?.id
+      if (!targetId) return
+
+      setBottomCollapsed(false)
+      setBottomTab("terminal")
+      setLastErrorHint(null)
+      setFoxMood("working")
+      setFoxStatus(`Running: ${cmd.slice(0, 28)}`)
+      setTerminals((prev) => prev.map((t) => (t.id === targetId ? { ...t, running: true } : t)))
+
+      const res = await api.runCommand(targetId, cmd)
+      setTerminals((prev) =>
+        prev.map((t) =>
+          t.id === targetId ? { ...t, running: false, lastExitCode: res.exitCode, cwd: res.cwd } : t
+        )
+      )
+
+      if (res.exitCode === 0) {
+        setFoxMood("happy")
+        setFoxStatus("Command finished cleanly")
+        setTimeout(() => setFoxMood("idle"), 1800)
+      } else {
+        setFoxMood("error")
+        setFoxStatus("Command exited with an error")
+        if (res.errorHint) setLastErrorHint(res.errorHint)
+      }
+
+      if (project?.hasGit) void refreshGit()
+      return res
+    },
+    [api, activeTerminal?.id, project?.hasGit, refreshGit]
+  )
+
+  const handleTerminalSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    const text = chatInput.trim()
-    if (!text || chatBusy) return
+    const cmd = termInput.trim()
+    if (!cmd || !api) return
+    setTermInput("")
+
+    const risk = await api.classifyCommand(cmd)
+    if (risk.risk === "high" || (settings.autonomyMode === "manual" && risk.risk !== "low")) {
+      setApproval({
+        title: risk.risk === "high" ? "High-Risk Command Confirmation" : "Confirm Command",
+        detail: `${cmd}\n\nReason: ${risk.reason}`,
+        risk: risk.risk,
+        onApprove: async () => {
+          await executeTerminalCommand(cmd)
+        },
+      })
+      return
+    }
+    await executeTerminalCommand(cmd)
+  }
+
+  useEffect(() => {
+    if (termScrollRef.current) {
+      termScrollRef.current.scrollTop = termScrollRef.current.scrollHeight
+    }
+  }, [activeTerminal?.output])
+
+  // Real Autonomous AI Coding Loop (Plan -> Tool Calls -> Verify -> Explain)
+  const executeAgentTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
+    if (!api) return "Desktop bridge unavailable."
+    try {
+      if (name === "list_files") {
+        const info = await api.getActiveProject()
+        const flatten = (nodes: FileTreeNode[]): string[] =>
+          nodes.flatMap((n) => (n.type === "dir" && n.children ? flatten(n.children) : [n.relativePath]))
+        return flatten(info.tree).slice(0, 120).join("\n") || "No files found."
+      }
+      if (name === "read_file") {
+        const r = await api.readFile(String(args.path || ""))
+        return r.content.slice(0, 12000)
+      }
+      if (name === "search_files") {
+        const hits = await api.searchFiles(String(args.query || ""))
+        return hits.map((h) => `${h.path}:${h.line} ${h.text}`).join("\n") || "No matches."
+      }
+      if (name === "git_status") {
+        const gs = await api.gitStatus()
+        return JSON.stringify(gs)
+      }
+      if (name === "write_file") {
+        const rel = String(args.path || "")
+        const content = String(args.content ?? "")
+        if (settings.autonomyMode === "manual") {
+          const ok = await new Promise<boolean>((resolve) => {
+            setApproval({
+              title: `Fox wants to write ${rel}`,
+              detail: `Allow Fox to create/update "${rel}"? A backup snapshot will be saved first.`,
+              risk: "medium",
+              onApprove: async () => resolve(true),
+              onReject: () => resolve(false),
+            })
+          })
+          if (!ok) return "User rejected write."
+        }
+        await api.writeFile(rel, content, true)
+        setBuffers((prev) => ({ ...prev, [rel]: content }))
+        setSavedBuffers((prev) => ({ ...prev, [rel]: content }))
+        const p = await api.getActiveProject()
+        setTree(p.tree)
+        notify(`Fox updated ${rel}`)
+        return `Saved ${rel} successfully.`
+      }
+      if (name === "run_command") {
+        const cmd = String(args.command || "")
+        const risk = await api.classifyCommand(cmd)
+        if (risk.risk === "high" || settings.autonomyMode === "manual") {
+          return `Command "${cmd}" requires manual approval (${risk.reason}). Ask the user to run it in Terminal.`
+        }
+        const res = await executeTerminalCommand(cmd)
+        if (!res) return "Command failed to launch."
+        return `Exit ${res.exitCode}\nSTDOUT:\n${res.stdout.slice(0, 4000)}\nSTDERR:\n${res.stderr.slice(0, 2000)}`
+      }
+      return `Unknown tool: ${name}`
+    } catch (err) {
+      return `Tool error (${name}): ${(err as Error).message}`
+    }
+  }
+
+  const handleSendChat = async (e?: React.FormEvent, overridePrompt?: string) => {
+    e?.preventDefault()
+    const prompt = (overridePrompt ?? chatInput).trim()
+    if (!prompt || chatBusy) return
+    if (!overridePrompt) setChatInput("")
 
     const userMsg: ChatMessage = {
       id: `u_${Date.now()}`,
       role: "user",
-      content: text,
+      content: prompt,
       timestamp: new Date().toLocaleTimeString(),
     }
     setMessages((prev) => [...prev, userMsg])
-    setChatInput("")
 
     if (!api || !activeProvider) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `sys_${Date.now()}`,
-          role: "assistant",
-          timestamp: new Date().toLocaleTimeString(),
-          content:
-            "No AI provider is configured yet. Open the Providers tab to connect OpenAI, Anthropic, Gemini, OpenRouter, or detect a local Ollama / LM Studio model.",
-        },
-      ])
+      setFoxMood("nudge")
+      setFoxStatus("Connect an AI provider first")
+      setWizardOpen(true)
       return
     }
 
     setChatBusy(true)
-    const enabledSkills = skills.filter((s) => s.enabled).map((s) => `- ${s.name}: ${s.instructions}`).join("\n")
-    const projectCtx = project
-      ? `Active project: ${project.name} (${project.framework}) at ${project.path}. Active file: ${activeFile || "none"}.`
-      : "No project folder opened yet."
+    setFoxMood("thinking")
+    setFoxStatus("Thinking through your request...")
+
+    const projectContext = project
+      ? `Active project: ${project.name} (${project.framework}) at ${project.path}. Active file: ${activeTab || "none"}.`
+      : "No project folder open."
+    const activeSkills = skills.filter((s) => s.enabled).map((s) => `- ${s.name}: ${s.instructions}`).join("\n")
     const systemPrompt = [
-      `You are FOXCODE (${settings.activeAgentRole}), a local-first autonomous AI coding assistant.`,
-      projectCtx,
-      enabledSkills ? `Enabled skills:\n${enabledSkills}` : "",
-      "Be concise, honest, and never claim to have run commands or modified files unless actually executed.",
+      "You are Fox, the friendly, concise, expert AI coding buddy inside FOXCODE.",
+      projectContext,
+      activeSkills ? `Active skills:\n${activeSkills}` : "",
+      "Use tools when inspecting or editing project files. Always verify builds/results honestly before claiming completion.",
     ]
       .filter(Boolean)
       .join("\n\n")
 
-    const history = messages
-      .filter((m) => m.role === "user" || m.role === "assistant")
-      .slice(-10)
-      .map((m) => ({ role: m.role as "user" | "assistant", content: m.content }))
+    const conversation: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+      { role: "system", content: systemPrompt },
+      ...messages
+        .filter((m) => m.role === "user" || m.role === "assistant")
+        .slice(-8)
+        .map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+      { role: "user", content: prompt },
+    ]
 
-    const res = await api.sendAiChat({
-      providerId: activeProvider.id,
-      messages: [
-        { role: "system", content: systemPrompt },
-        ...history,
-        { role: "user", content: text },
-      ],
-    })
-    setChatBusy(false)
+    let steps = 0
+    while (steps < 4) {
+      steps++
+      const res = await api.sendAiChat({
+        providerId: activeProvider.id,
+        enableTools: Boolean(project),
+        messages: conversation,
+      })
 
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `a_${Date.now()}`,
-        role: "assistant",
-        timestamp: new Date().toLocaleTimeString(),
-        content: res.ok ? res.reply : `Provider error: ${res.error || "Request failed"}`,
-      },
-    ])
-  }
+      if (!res.ok) {
+        setFoxMood("error")
+        setFoxStatus("Hit a snag — check connection")
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `e_${Date.now()}`,
+            role: "assistant",
+            timestamp: new Date().toLocaleTimeString(),
+            status: "error",
+            content: `Oops! ${res.error || "Something went wrong reaching your AI provider."}`,
+          },
+        ])
+        break
+      }
 
-  const refreshGit = async () => {
-    if (!api) return
-    const [gs, gd] = await Promise.all([api.gitStatus(), api.gitDiff()])
-    setGitStatus(gs)
-    setGitDiffText(gd.diff)
-  }
+      if (res.reply) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a_${Date.now()}_${steps}`,
+            role: "assistant",
+            timestamp: new Date().toLocaleTimeString(),
+            content: res.reply,
+          },
+        ])
+      }
 
-  const handleGitCommit = async () => {
-    if (!api || !commitMessage.trim()) return
-    const run = async () => {
-      const res = await api.gitCommit(commitMessage.trim())
-      notify(res.ok ? `Committed: ${commitMessage.trim()}` : `Git error: ${res.output}`)
-      setCommitMessage("")
-      await refreshGit()
+      if (!res.toolCalls || res.toolCalls.length === 0) {
+        setFoxMood("happy")
+        setFoxStatus("All done!")
+        setTimeout(() => setFoxMood("idle"), 2000)
+        break
+      }
+
+      setFoxMood("working")
+      setFoxStatus(`Running ${res.toolCalls.length} tool(s)...`)
+      const toolSummaries: string[] = []
+      for (const tc of res.toolCalls) {
+        const out = await executeAgentTool(tc.name, tc.args)
+        toolSummaries.push(`Tool \`${tc.name}\` result:\n${out}`)
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `t_${Date.now()}_${tc.id}`,
+            role: "tool",
+            timestamp: new Date().toLocaleTimeString(),
+            content: `${tc.name}(${JSON.stringify(tc.args).slice(0, 80)}) → ${out.slice(0, 220)}`,
+          },
+        ])
+      }
+      conversation.push({ role: "assistant", content: res.reply || "Executing tools..." })
+      conversation.push({ role: "user", content: `${toolSummaries.join("\n\n")}\n\nSummarize or take the next step.` })
     }
-    setPendingApproval({
-      title: "Create Git Commit",
-      detail: `Stage all changes and commit with message: "${commitMessage.trim()}"`,
-      onApprove: run,
-    })
+
+    setChatBusy(false)
   }
 
-  // Global keyboard shortcuts (Ctrl+K, Ctrl+S)
+  // Drag-resize helper
+  const startHorizontalDrag = (setter: React.Dispatch<React.SetStateAction<number>>, initial: number, invert = false, min = 160, max = 520) => {
+    return (e: React.MouseEvent) => {
+      e.preventDefault()
+      const startX = e.clientX
+      const onMove = (ev: MouseEvent) => {
+        const delta = invert ? startX - ev.clientX : ev.clientX - startX
+        setter(Math.min(max, Math.max(min, initial + delta)))
+      }
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove)
+        window.removeEventListener("mouseup", onUp)
+      }
+      window.addEventListener("mousemove", onMove)
+      window.addEventListener("mouseup", onUp)
+    }
+  }
+
+  const startBottomDrag = (e: React.MouseEvent) => {
+    e.preventDefault()
+    const startY = e.clientY
+    const startH = bottomHeight
+    const onMove = (ev: MouseEvent) => {
+      setBottomHeight(Math.min(480, Math.max(120, startH + (startY - ev.clientY))))
+    }
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove)
+      window.removeEventListener("mouseup", onUp)
+    }
+    window.addEventListener("mousemove", onMove)
+    window.addEventListener("mouseup", onUp)
+  }
+
+  // Global shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault()
         setPaletteOpen((v) => !v)
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-        if (activeFile && isDirty) {
-          e.preventDefault()
-          handleSaveFile()
-        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
+        e.preventDefault()
+        setBottomCollapsed((c) => !c)
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "\\") {
+        e.preventDefault()
+        setSplitEditor((s) => !s)
       }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [activeFile, handleSaveFile, isDirty])
+  }, [])
 
   const commandActions: CommandAction[] = useMemo(
     () => [
-      { id: "open-proj", label: "Open Project Folder...", category: "Project", shortcut: "Folder", run: () => void handleOpenProject() },
-      { id: "nav-ws", label: "Go to Workspace (Editor & Agent)", category: "View", run: () => setSection("workspace") },
-      { id: "nav-proj", label: "Go to Projects & Memory", category: "View", run: () => setSection("projects") },
-      { id: "nav-agents", label: "Go to Agents & Autonomy", category: "View", run: () => setSection("agents") },
-      { id: "nav-git", label: "Go to Git & Deployment", category: "View", run: () => { setSection("git"); void refreshGit() } },
-      { id: "nav-prov", label: "Go to AI Provider Manager", category: "View", run: () => setSection("providers") },
-      { id: "nav-skills", label: "Go to Skills & MCP", category: "View", run: () => setSection("skills") },
+      { id: "open-proj", label: "Open Project Folder...", category: "Project", run: () => void handleOpenProject() },
+      { id: "connect-ai", label: "Connect / Change AI Provider", category: "AI", run: () => setWizardOpen(true) },
+      { id: "nav-ws", label: "Go to Workspace", category: "View", run: () => setSection("workspace") },
+      { id: "nav-proj", label: "Go to Projects, Templates & Backups", category: "View", run: () => setSection("projects") },
+      { id: "nav-git", label: "Go to Git & GitHub", category: "View", run: () => { setSection("git"); void refreshGit() } },
       { id: "nav-set", label: "Go to Settings", category: "View", run: () => setSection("settings") },
-      { id: "detect-local", label: "Detect Local Ollama / LM Studio Models", category: "AI", run: () => void handleDetectLocal() },
-      { id: "toggle-term", label: "Toggle Bottom Panel", category: "Panel", run: () => setBottomCollapsed((c) => !c) },
-      { id: "toggle-insp", label: "Toggle Right Inspector", category: "Panel", run: () => setShowInspector((s) => !s) },
-      { id: "toggle-theme", label: "Switch Dark / Light Theme", category: "Theme", run: () => void handleToggleTheme() },
-      { id: "mode-manual", label: "Set Autonomy: Manual", category: "Safety", run: () => void handleChangeAutonomy("manual") },
-      { id: "mode-ctrl", label: "Set Autonomy: Controlled", category: "Safety", run: () => void handleChangeAutonomy("controlled") },
-      { id: "mode-high", label: "Set Autonomy: High Autonomy", category: "Safety", run: () => void handleChangeAutonomy("high") },
+      { id: "split", label: "Toggle Split Editor", category: "Editor", shortcut: "Ctrl+\\", run: () => setSplitEditor((s) => !s) },
+      { id: "toggle-term", label: "Toggle Terminal / Bottom Panel", category: "Panel", shortcut: "Ctrl+J", run: () => setBottomCollapsed((c) => !c) },
+      { id: "toggle-fox", label: "Toggle Fox Buddy Panel", category: "AI", run: () => setShowBuddy((s) => !s) },
+      {
+        id: "theme",
+        label: `Switch to ${settings.theme === "dark" ? "Light" : "Dark"} Theme`,
+        category: "Theme",
+        run: async () => {
+          const next = settings.theme === "dark" ? "light" : "dark"
+          setSettings((s) => ({ ...s, theme: next }))
+          await api?.updateSettings({ theme: next })
+        },
+      },
+      {
+        id: "updates",
+        label: "Check for FOXCODE Updates",
+        category: "App",
+        run: async () => {
+          if (!api) return
+          const res = await api.checkForUpdates()
+          setUpdateInfo(res)
+          notify(res.updateAvailable ? `Update v${res.latestVersion} available!` : `You're up to date (v${res.currentVersion}).`)
+        },
+      },
     ],
-    [handleOpenProject]
+    [api, handleOpenProject, notify, refreshGit, settings.theme]
   )
 
+  const handleExportSettings = async () => {
+    if (!api) return
+    const data = await api.exportSettings()
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = "foxcode-settings-redacted.json"
+    a.click()
+    URL.revokeObjectURL(url)
+    notify("Exported settings (API keys excluded for safety)")
+  }
+
+  const handleImportSettings = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file || !api) return
+    try {
+      const json = JSON.parse(await file.text())
+      const updated = await api.importSettings(json)
+      setSettings(updated)
+      notify("Imported settings successfully")
+    } catch (err) {
+      notify(`Import failed: ${(err as Error).message}`)
+    }
+  }
+
   return (
-    <div className={`fc-shell ${showInspector ? "" : "fc-shell--no-inspector"}`}>
+    <div className="fc-shell">
       {/* Top Bar */}
       <header className="fc-topbar">
         <div className="fc-brand">
-          <FoxCodeLogo variant="icon" size={32} animated />
+          <FoxCodeLogo variant="icon" size={28} animated />
           <span className="fc-brand__word">
             <span className="fc-brand__fox">FOX</span>
             <span className="fc-brand__code">CODE</span>
@@ -572,500 +785,595 @@ export default function App() {
         </div>
 
         <button type="button" className="fc-cmd-trigger" onClick={() => setPaletteOpen(true)}>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-            <IconSearch size={14} />
-            <span>Search commands, panels, or actions...</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <IconSearch size={13} /> Search commands or files...
           </span>
           <span className="fc-kbd">Ctrl+K</span>
         </button>
 
         <div className="fc-topbar__actions">
-          <span className={`fc-badge ${settings.autonomyMode === "high" ? "fc-badge--warn" : "fc-badge--fox"}`}>
-            <IconShield size={12} />
-            {settings.autonomyMode.toUpperCase()}
-          </span>
-          <button
-            type="button"
-            className="fc-btn fc-btn--sm"
-            onClick={() => setSection("providers")}
-            title="Configure AI Providers"
-          >
+          <button type="button" className="fc-btn fc-btn--sm" onClick={() => setWizardOpen(true)}>
             <span className="fc-dot-live" style={{ background: activeProvider ? "var(--success)" : "var(--warning)" }} />
-            {activeProvider ? activeProvider.modelId || activeProvider.name : "No AI Model"}
+            {activeProvider ? `${activeProvider.name}` : "Connect AI"}
           </button>
           <button type="button" className="fc-btn fc-btn--sm" onClick={() => void handleOpenProject()}>
-            <IconFolder size={14} />
-            {project ? project.name : "Open Folder"}
+            <IconFolder size={13} />
+            {project ? project.name : "Open"}
           </button>
-          <button type="button" className="fc-btn fc-btn--sm" onClick={() => setShowInspector((s) => !s)}>
-            Inspector
+          <button type="button" className="fc-btn fc-btn--sm" onClick={() => setSplitEditor((s) => !s)} title="Split Editor (Ctrl+\)">
+            Split
+          </button>
+          <button type="button" className="fc-btn fc-btn--sm" onClick={() => setShowBuddy((s) => !s)}>
+            Fox
           </button>
         </div>
       </header>
 
-      {/* Left Sidebar */}
-      <aside className="fc-sidebar" aria-label="Primary navigation">
+      {/* Minimal Icon Rail */}
+      <nav className="fc-rail" aria-label="Main navigation">
         {(
           [
             ["workspace", "Workspace", IconWorkspace],
-            ["projects", "Projects", IconFolder],
-            ["agents", "Agents", IconBot],
-            ["git", "Git & Deploy", IconGit],
-            ["providers", "Providers", IconCpu],
-            ["skills", "Skills & MCP", IconBlocks],
-            ["settings", "Settings", IconSettings],
+            ["projects", "Projects & Templates", IconFolder],
+            ["git", "Git & GitHub", IconGit],
           ] as const
-        ).map(([id, label, Icon]) => (
+        ).map(([id, title, Icon]) => (
           <button
             key={id}
             type="button"
-            className={`fc-nav-btn ${section === id ? "fc-nav-btn--active" : ""}`}
+            title={title}
+            aria-label={title}
+            className={`fc-rail-btn ${section === id ? "fc-rail-btn--active" : ""}`}
             onClick={() => {
               setSection(id)
               if (id === "git") void refreshGit()
             }}
           >
-            <Icon size={17} />
-            <span>{label}</span>
+            <Icon size={18} />
           </button>
         ))}
 
-        <div className="fc-sidebar__footer">
-          <div className="fc-card" style={{ padding: 10 }}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: "var(--fox-soft)" }}>Local-First Mode</div>
-            <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 3 }}>
-              {isElectron
-                ? appInfo?.safeStorageAvailable
-                  ? "OS Vault Encryption: Active"
-                  : "Local Storage: Active"
-                : "Browser Preview (IPC inactive)"}
-            </div>
-          </div>
-          <button type="button" className="fc-btn fc-btn--sm" onClick={() => void handleToggleTheme()}>
-            Theme: {settings.theme === "dark" ? "Dark" : "Light"}
-          </button>
-        </div>
-      </aside>
+        <div className="fc-rail__spacer" />
 
-      {/* Main Center */}
-      <main className="fc-center">
-        {!settings.onboardingCompleted && (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              padding: "10px 16px",
-              background: "rgba(255, 107, 26, 0.1)",
-              borderBottom: "1px solid rgba(255, 107, 26, 0.28)",
-            }}
-          >
-            <div style={{ fontSize: 12.5 }}>
-              <strong>Welcome to FOXCODE</strong> — Local-first, no account needed.{" "}
-              <span style={{ color: "var(--text-muted)" }}>
-                Pick a project folder, connect an API key or Ollama/LM Studio, and choose your autonomy mode.
-              </span>
-            </div>
-            <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
-              <button type="button" className="fc-btn fc-btn--sm" onClick={() => void handleDetectLocal()}>
-                Detect Local AI
-              </button>
-              <button type="button" className="fc-btn fc-btn--sm fc-btn--primary" onClick={() => void handleOpenProject()}>
-                Select Project
-              </button>
-              <button
-                type="button"
-                className="fc-btn fc-btn--sm"
-                onClick={async () => {
-                  setSettings((s) => ({ ...s, onboardingCompleted: true }))
-                  if (api) await api.updateSettings({ onboardingCompleted: true })
-                }}
-              >
-                Dismiss
-              </button>
-            </div>
-          </div>
-        )}
+        <button
+          type="button"
+          title="Settings"
+          aria-label="Settings"
+          className={`fc-rail-btn ${section === "settings" ? "fc-rail-btn--active" : ""}`}
+          onClick={() => setSection("settings")}
+        >
+          <IconSettings size={18} />
+        </button>
+      </nav>
 
-        <div className="fc-main-area">
-          {section === "workspace" && (
-            <div className="fc-workspace-split">
-              {/* Explorer */}
-              <section className="fc-pane">
-                <div className="fc-pane__header">
-                  <span>Explorer</span>
-                  <button type="button" className="fc-btn fc-btn--sm" onClick={() => void handleOpenProject()}>
-                    Open
-                  </button>
-                </div>
-                <div className="fc-scroll">
-                  {!project ? (
-                    <div style={{ textAlign: "center", padding: "24px 10px" }}>
-                      <FoxCodeLogo variant="icon" size={56} animated />
-                      <div style={{ fontWeight: 700, marginTop: 10 }}>No Project Open</div>
-                      <p style={{ color: "var(--text-muted)", fontSize: 12 }}>
-                        Select a local workspace folder to browse, edit, and run commands.
-                      </p>
-                      <button type="button" className="fc-btn fc-btn--primary fc-btn--sm" onClick={() => void handleOpenProject()}>
-                        Open Project Folder
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <form onSubmit={handleSearchFiles} style={{ display: "flex", gap: 6, marginBottom: 8 }}>
-                        <input
-                          className="fc-input"
-                          placeholder="Search in files..."
-                          value={fileSearchQuery}
-                          onChange={(e) => setFileSearchQuery(e.target.value)}
-                        />
-                        <button type="submit" className="fc-btn fc-btn--sm">
-                          <IconSearch size={13} />
-                        </button>
-                      </form>
-                      {fileSearchResults.length > 0 && (
-                        <div className="fc-card" style={{ padding: 8, marginBottom: 8, maxHeight: 140, overflowY: "auto" }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, marginBottom: 4 }}>
-                            <span>{fileSearchResults.length} match(es)</span>
-                            <button
-                              type="button"
-                              style={{ background: "none", border: "none", color: "var(--fox-soft)", cursor: "pointer", fontSize: 11 }}
-                              onClick={() => setFileSearchResults([])}
-                            >
-                              Clear
-                            </button>
-                          </div>
-                          {fileSearchResults.map((hit, i) => (
-                            <button
-                              key={`${hit.path}-${hit.line}-${i}`}
-                              type="button"
-                              className="fc-tree-item"
-                              onClick={() => void handleSelectFile(hit.path)}
-                            >
-                              <span>
-                                {hit.path}:{hit.line}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
-                        <input
-                          className="fc-input"
-                          placeholder="New file path..."
-                          value={newFileName}
-                          onChange={(e) => setNewFileName(e.target.value)}
-                        />
-                        <button type="button" className="fc-btn fc-btn--sm" onClick={() => void handleCreateFile()} title="Create File">
-                          <IconPlus size={13} />
-                        </button>
-                      </div>
-                      <FileTree nodes={tree} activePath={activeFile} onSelectFile={handleSelectFile} />
-                    </>
-                  )}
-                </div>
-              </section>
-
-              {/* Code Editor */}
-              <section className="fc-pane">
-                <div className="fc-pane__header">
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, overflow: "hidden" }}>
-                    <IconFile size={13} />
-                    <span>{activeFile ? `${activeFile}${isDirty ? " •" : ""}` : "Editor"}</span>
-                  </span>
-                  <div style={{ display: "flex", gap: 6 }}>
-                    {isDirty && (
-                      <button type="button" className="fc-btn fc-btn--sm" onClick={() => setEditorText(savedText)}>
-                        Revert
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="fc-btn fc-btn--sm fc-btn--primary"
-                      disabled={!activeFile || !isDirty}
-                      onClick={handleSaveFile}
-                    >
-                      Save (Ctrl+S)
-                    </button>
-                  </div>
-                </div>
-                {activeFile ? (
-                  <textarea
-                    className="fc-code-editor"
-                    value={editorText}
-                    onChange={(e) => setEditorText(e.target.value)}
-                    spellCheck={false}
-                  />
-                ) : (
-                  <div
-                    className="fc-scroll"
-                    style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", gap: 10 }}
-                  >
-                    <FoxCodeLogo variant="icon" size={88} animated />
-                    <h2 style={{ margin: "6px 0 0", fontSize: 24, fontWeight: 800 }}>
-                      <span>FOX</span>
-                      <span style={{ color: "var(--fox)" }}>CODE</span>
-                    </h2>
-                    <p style={{ margin: 0, color: "var(--text-muted)", maxWidth: 340 }}>
-                      Your AI. Your Machine. Your Rules. Select any file from Explorer or open a project to edit code.
-                    </p>
-                    <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-                      <button type="button" className="fc-btn fc-btn--primary" onClick={() => void handleOpenProject()}>
-                        Open Project
-                      </button>
-                      <button type="button" className="fc-btn" onClick={() => setSection("providers")}>
-                        Connect AI Provider
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </section>
-
-              {/* Agent Chat */}
-              <section className="fc-pane">
-                <div className="fc-pane__header">
-                  <span>{settings.activeAgentRole}</span>
-                  <span className="fc-badge">{activeProvider ? activeProvider.name : "Offline"}</span>
-                </div>
-                <div className="fc-scroll" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                  {messages.map((m) => (
-                    <div
-                      key={m.id}
-                      className="fc-card"
-                      style={{
-                        padding: "10px 12px",
-                        borderColor: m.role === "user" ? "rgba(255, 107, 26, 0.36)" : "var(--border)",
-                        background: m.role === "user" ? "rgba(255, 107, 26, 0.08)" : "var(--bg-panel)",
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
-                        <strong style={{ color: m.role === "user" ? "var(--fox-soft)" : "var(--accent-soft)" }}>
-                          {m.role === "user" ? "You" : settings.activeAgentRole}
-                        </strong>
-                        <span>{m.timestamp}</span>
-                      </div>
-                      <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.5 }}>{m.content}</div>
-                    </div>
-                  ))}
-                  {chatBusy && <div style={{ color: "var(--fox-soft)", fontSize: 12 }}>Thinking...</div>}
-                </div>
-                <form
-                  onSubmit={handleSendChat}
-                  style={{ display: "flex", gap: 8, padding: 10, borderTop: "1px solid var(--border)", background: "var(--bg-elevated)" }}
-                >
-                  <input
-                    className="fc-input"
-                    placeholder={activeProvider ? `Ask ${settings.activeAgentRole}...` : "Configure an AI provider in Providers tab..."}
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                  />
-                  <button type="submit" className="fc-btn fc-btn--primary" disabled={chatBusy || !chatInput.trim()}>
-                    <IconSend size={15} />
-                  </button>
-                </form>
-              </section>
-            </div>
-          )}
-
-          {section === "projects" && (
-            <div className="fc-scroll" style={{ padding: 24, display: "grid", gap: 18 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <div>
-                  <h2 style={{ margin: 0 }}>Projects & Persistent Memory</h2>
-                  <p style={{ margin: "4px 0 0", color: "var(--text-muted)" }}>
-                    Inspect project structure, dependencies, scripts, and save local project memory notes.
-                  </p>
-                </div>
-                <button type="button" className="fc-btn fc-btn--primary" onClick={() => void handleOpenProject()}>
-                  <IconFolder size={15} /> Open Folder
+      {/* Main Content */}
+      <div className="fc-main">
+        {section === "workspace" && (
+          <div className="fc-workspace">
+            {/* Explorer */}
+            <aside className="fc-pane fc-explorer" style={{ width: explorerWidth }}>
+              <div className="fc-pane__head">
+                <span>Explorer</span>
+                <button type="button" className="fc-icon-btn" onClick={() => void handleOpenProject()} title="Open Folder">
+                  <IconFolder size={14} />
                 </button>
               </div>
-
-              {project && (
-                <div className="fc-card" style={{ display: "grid", gap: 10 }}>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                    <strong style={{ fontSize: 16 }}>{project.name}</strong>
-                    <span className="fc-badge fc-badge--fox">{project.framework}</span>
-                    {project.hasGit && <span className="fc-badge fc-badge--ok">Git Repo</span>}
+              <div className="fc-scroll">
+                {!project ? (
+                  <div className="fc-empty-center" style={{ padding: 14 }}>
+                    <FoxBuddy mood="idle" size={50} compact onClick={() => void handleOpenProject()} />
+                    <div style={{ fontWeight: 700, fontSize: 12.5 }}>No project open</div>
+                    <button type="button" className="fc-btn fc-btn--primary fc-btn--sm" onClick={() => void handleOpenProject()}>
+                      Open Folder
+                    </button>
+                    <button type="button" className="fc-btn fc-btn--sm" onClick={() => setSection("projects")}>
+                      New from Template
+                    </button>
                   </div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{project.path}</div>
-                  {project.scripts && Object.keys(project.scripts).length > 0 && (
-                    <div>
-                      <div className="fc-section-label">Quick Scripts</div>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                        {Object.keys(project.scripts).map((scriptName) => (
+                ) : (
+                  <>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault()
+                        if (!api || !fileSearch.trim()) return
+                        setSearchHits(await api.searchFiles(fileSearch))
+                      }}
+                      style={{ display: "flex", gap: 4, marginBottom: 8 }}
+                    >
+                      <input
+                        className="fc-input"
+                        style={{ padding: "5px 8px", fontSize: 11.5 }}
+                        placeholder="Search project..."
+                        value={fileSearch}
+                        onChange={(e) => setFileSearch(e.target.value)}
+                      />
+                      <button type="submit" className="fc-btn fc-btn--sm">
+                        <IconSearch size={12} />
+                      </button>
+                    </form>
+                    {searchHits.length > 0 && (
+                      <div className="fc-card" style={{ padding: 6, marginBottom: 8, maxHeight: 130, overflowY: "auto" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, marginBottom: 4 }}>
+                          <span>{searchHits.length} hits</span>
                           <button
-                            key={scriptName}
                             type="button"
-                            className="fc-btn fc-btn--sm"
-                            onClick={() => void performRunCommand(`${project.packageManager || "npm"} run ${scriptName}`)}
+                            style={{ border: "none", background: "none", color: "var(--fox-soft)", cursor: "pointer", fontSize: 10.5 }}
+                            onClick={() => setSearchHits([])}
                           >
-                            <IconPlay size={12} /> {scriptName}
+                            Clear
+                          </button>
+                        </div>
+                        {searchHits.map((h, i) => (
+                          <button key={i} type="button" className="fc-tree-item" onClick={() => void openFileTab(h.path)}>
+                            {h.path}:{h.line}
                           </button>
                         ))}
                       </div>
+                    )}
+                    <div style={{ display: "flex", gap: 4, marginBottom: 8 }}>
+                      <input
+                        className="fc-input"
+                        style={{ padding: "5px 8px", fontSize: 11.5 }}
+                        placeholder="new-file.ts"
+                        value={newFilePath}
+                        onChange={(e) => setNewFilePath(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="fc-btn fc-btn--sm"
+                        title="Create File"
+                        onClick={async () => {
+                          if (!api || !newFilePath.trim()) return
+                          try {
+                            await api.createFile(newFilePath.trim(), "")
+                            setTree((await api.getActiveProject()).tree)
+                            await openFileTab(newFilePath.trim())
+                            setNewFilePath("")
+                          } catch (err) {
+                            notify((err as Error).message)
+                          }
+                        }}
+                      >
+                        <IconPlus size={12} />
+                      </button>
+                    </div>
+                    <FileTree nodes={tree} activePath={activeTab} onSelectFile={(p) => void openFileTab(p)} />
+                  </>
+                )}
+              </div>
+            </aside>
+
+            <div className="fc-resizer-v" onMouseDown={startHorizontalDrag(setExplorerWidth, explorerWidth, false, 160, 420)} />
+
+            {/* Editor Area */}
+            <section className="fc-pane" style={{ flex: 1 }}>
+              <div className="fc-tabbar">
+                <div className="fc-tabbar__list">
+                  {openTabs.map((rel) => {
+                    const dirty = buffers[rel] !== savedBuffers[rel]
+                    return (
+                      <button
+                        key={rel}
+                        type="button"
+                        className={`fc-editor-tab ${activeTab === rel ? "fc-editor-tab--active" : ""}`}
+                        onClick={() => setActiveTab(rel)}
+                      >
+                        <IconFile size={12} />
+                        <span>
+                          {rel.split("/").pop()}
+                          {dirty ? " •" : ""}
+                        </span>
+                        <span
+                          className="fc-tab-close"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            closeTab(rel)
+                          }}
+                        >
+                          <IconClose size={11} />
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+                {activeTab && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, paddingRight: 8 }}>
+                    <span className="fc-badge">
+                      {saveState === "saving" ? "Saving…" : saveState === "dirty" ? "Unsaved" : "Saved"}
+                    </span>
+                    <button
+                      type="button"
+                      className="fc-btn fc-btn--sm"
+                      onClick={() => void saveFileBuffer(activeTab, buffers[activeTab] ?? "", false)}
+                    >
+                      Save
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className={`fc-editors-grid ${splitEditor ? "fc-editors-grid--split" : ""}`}>
+                <div className="fc-editor-cell">
+                  {activeTab ? (
+                    <MonacoCodeEditor
+                      filePath={activeTab}
+                      value={buffers[activeTab] ?? ""}
+                      theme={settings.theme}
+                      fontSize={settings.fontSize}
+                      onChange={(val) => handleBufferChange(activeTab, val)}
+                      onSave={() => void saveFileBuffer(activeTab, buffers[activeTab] ?? "", false)}
+                      onCursorChange={(line, column) => setCursorPos({ line, column })}
+                    />
+                  ) : (
+                    <div className="fc-empty-center">
+                      <FoxBuddy mood={providers.length ? "idle" : "nudge"} size={84} compact onClick={() => setWizardOpen(true)} />
+                      <h2 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 800 }}>
+                        FOX<span style={{ color: "var(--fox)" }}>CODE</span>
+                      </h2>
+                      <p style={{ margin: 0, color: "var(--text-muted)", maxWidth: 360 }}>
+                        Your AI. Your Machine. Your Rules. Open a project, select a file, or ask Fox to start building.
+                      </p>
+                      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                        <button type="button" className="fc-btn fc-btn--primary" onClick={() => void handleOpenProject()}>
+                          Open Project
+                        </button>
+                        {!activeProvider && (
+                          <button type="button" className="fc-btn" onClick={() => setWizardOpen(true)}>
+                            Connect AI Provider
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
-              )}
 
-              <div className="fc-card">
+                {splitEditor && (
+                  <div className="fc-editor-cell">
+                    {secondaryTab || openTabs[1] || activeTab ? (
+                      <MonacoCodeEditor
+                        filePath={secondaryTab || openTabs[1] || activeTab!}
+                        value={buffers[secondaryTab || openTabs[1] || activeTab!] ?? ""}
+                        theme={settings.theme}
+                        fontSize={settings.fontSize}
+                        onChange={(val) => handleBufferChange(secondaryTab || openTabs[1] || activeTab!, val)}
+                        onSave={() => {
+                          const target = secondaryTab || openTabs[1] || activeTab!
+                          void saveFileBuffer(target, buffers[target] ?? "", false)
+                        }}
+                      />
+                    ) : (
+                      <div className="fc-empty-center" style={{ color: "var(--text-muted)" }}>
+                        Open another file to compare side by side.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Fox Coding Buddy Assistant Panel */}
+            {showBuddy && (
+              <>
+                <div className="fc-resizer-v" onMouseDown={startHorizontalDrag(setBuddyWidth, buddyWidth, true, 260, 520)} />
+                <aside className="fc-pane fc-assistant" style={{ width: buddyWidth }}>
+                  <div className="fc-pane__head" style={{ height: "auto", padding: "10px 12px", textTransform: "none" }}>
+                    <FoxBuddy mood={foxMood} size={42} statusText={foxStatus} />
+                    <button type="button" className="fc-icon-btn" onClick={() => setShowBuddy(false)} title="Hide Fox">
+                      <IconClose size={14} />
+                    </button>
+                  </div>
+
+                  {foxNudge && (
+                    <div
+                      style={{
+                        margin: "8px 10px 0",
+                        padding: "8px 10px",
+                        borderRadius: 8,
+                        background: "rgba(255, 107, 26, 0.09)",
+                        border: "1px solid rgba(255, 107, 26, 0.28)",
+                        fontSize: 11.5,
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      {foxNudge}
+                    </div>
+                  )}
+
+                  <div className="fc-scroll" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    {messages.map((m) => (
+                      <div
+                        key={m.id}
+                        className="fc-card"
+                        style={{
+                          padding: "9px 11px",
+                          background: m.role === "user" ? "rgba(255, 107, 26, 0.09)" : m.role === "tool" ? "var(--bg)" : "var(--bg-panel)",
+                          borderColor:
+                            m.status === "error"
+                              ? "rgba(239, 68, 68, 0.45)"
+                              : m.role === "user"
+                              ? "rgba(255, 107, 26, 0.32)"
+                              : "var(--border)",
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, color: "var(--text-muted)", marginBottom: 4 }}>
+                          <strong style={{ color: m.role === "user" ? "var(--fox-soft)" : m.role === "tool" ? "var(--accent)" : "var(--text)" }}>
+                            {m.role === "user" ? "You" : m.role === "tool" ? "Tool" : "Fox"}
+                          </strong>
+                          <span>{m.timestamp}</span>
+                        </div>
+                        <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.5, fontSize: 12.2 }}>{m.content}</div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Quick non-intrusive suggestions */}
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "6px 10px", borderTop: "1px solid var(--border)" }}>
+                    {activeTab && (
+                      <button
+                        type="button"
+                        className="fc-pill"
+                        onClick={() => void handleSendChat(undefined, `Explain ${activeTab} simply and suggest improvements.`)}
+                      >
+                        Explain file
+                      </button>
+                    )}
+                    {lastErrorHint && (
+                      <button
+                        type="button"
+                        className="fc-pill fc-pill--active"
+                        onClick={() => void handleSendChat(undefined, `Help me fix this error: ${lastErrorHint}`)}
+                      >
+                        Fix last error
+                      </button>
+                    )}
+                    {project?.scripts?.build && (
+                      <button
+                        type="button"
+                        className="fc-pill"
+                        onClick={() => void executeTerminalCommand(`${project.packageManager || "npm"} run build`)}
+                      >
+                        Run build
+                      </button>
+                    )}
+                  </div>
+
+                  <form
+                    onSubmit={handleSendChat}
+                    style={{ display: "flex", gap: 6, padding: 10, borderTop: "1px solid var(--border)" }}
+                  >
+                    <input
+                      className="fc-input"
+                      placeholder={activeProvider ? "Ask Fox to code, explain, or debug..." : "Connect an AI provider first..."}
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                    />
+                    <button type="submit" className="fc-btn fc-btn--primary" disabled={chatBusy || !chatInput.trim()}>
+                      <IconSend size={14} />
+                    </button>
+                  </form>
+                </aside>
+              </>
+            )}
+          </div>
+        )}
+
+        {section === "projects" && (
+          <div className="fc-scroll">
+            <div className="fc-page">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div>
+                  <h2 style={{ margin: 0 }}>Projects, Templates & Recovery</h2>
+                  <p style={{ margin: "4px 0 0", color: "var(--text-muted)" }}>
+                    Open existing projects, scaffold starter apps, restore automatic file backups, and manage project memory.
+                  </p>
+                </div>
+                <button type="button" className="fc-btn fc-btn--primary" onClick={() => void handleOpenProject()}>
+                  <IconFolder size={14} /> Open Folder
+                </button>
+              </div>
+
+              <div className="fc-card" style={{ display: "grid", gap: 10 }}>
+                <div className="fc-section-label">Create From Template</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr auto", gap: 8 }}>
+                  <select className="fc-select" value={newTplId} onChange={(e) => setNewTplId(e.target.value)}>
+                    {templates.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input className="fc-input" value={newTplName} onChange={(e) => setNewTplName(e.target.value)} placeholder="Folder name" />
+                  <button type="button" className="fc-btn fc-btn--primary" onClick={() => void handleCreateFromTemplate()}>
+                    Create Project
+                  </button>
+                </div>
+              </div>
+
+              <div className="fc-card" style={{ display: "grid", gap: 8 }}>
                 <div className="fc-section-label">Recent Projects</div>
                 {recentProjects.length === 0 ? (
                   <div style={{ color: "var(--text-muted)" }}>No recent projects yet.</div>
                 ) : (
-                  <div style={{ display: "grid", gap: 6 }}>
-                    {recentProjects.map((p) => (
-                      <button key={p} type="button" className="fc-btn" style={{ justifyContent: "space-between" }} onClick={() => void handleLoadRecent(p)}>
-                        <span>{p}</span>
-                        <span style={{ color: "var(--fox-soft)" }}>Open →</span>
-                      </button>
-                    ))}
-                  </div>
+                  recentProjects.map((dir) => (
+                    <button
+                      key={dir}
+                      type="button"
+                      className="fc-btn"
+                      style={{ justifyContent: "space-between" }}
+                      onClick={async () => {
+                        if (!api) return
+                        try {
+                          const res = await api.loadProjectPath(dir)
+                          setProject(res.project)
+                          setTree(res.tree)
+                          setBackups(await api.listBackups())
+                          if (res.project?.hasGit) await refreshGit()
+                          setSection("workspace")
+                        } catch (err) {
+                          notify((err as Error).message)
+                        }
+                      }}
+                    >
+                      <span>{dir}</span>
+                      <span style={{ color: "var(--fox-soft)" }}>Open →</span>
+                    </button>
+                  ))
                 )}
               </div>
 
-              <div className="fc-card" style={{ display: "grid", gap: 10 }}>
-                <div className="fc-section-label">Local Project Memory</div>
+              <div className="fc-card" style={{ display: "grid", gap: 8 }}>
+                <div className="fc-section-label">Automatic File Backups ({backups.length})</div>
+                {backups.length === 0 ? (
+                  <div style={{ color: "var(--text-muted)" }}>Backups are created automatically whenever you or Fox overwrite a file.</div>
+                ) : (
+                  backups.slice(0, 8).map((b) => (
+                    <div key={b.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
+                      <span>
+                        <strong>{b.file}</strong> <span style={{ color: "var(--text-muted)" }}>({b.createdAt})</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="fc-btn fc-btn--sm"
+                        onClick={async () => {
+                          if (!api) return
+                          const res = await api.restoreBackup(b.id, b.file)
+                          setBuffers((prev) => ({ ...prev, [b.file]: res.content }))
+                          setSavedBuffers((prev) => ({ ...prev, [b.file]: res.content }))
+                          notify(`Restored ${b.file} from backup`)
+                        }}
+                      >
+                        Restore
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="fc-card" style={{ display: "grid", gap: 8 }}>
+                <div className="fc-section-label">Project Memory Notes</div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr auto", gap: 8 }}>
-                  <input className="fc-input" placeholder="Memory title..." value={newMemTitle} onChange={(e) => setNewMemTitle(e.target.value)} />
-                  <input className="fc-input" placeholder="Architecture decision or convention..." value={newMemBody} onChange={(e) => setNewMemBody(e.target.value)} />
+                  <input className="fc-input" placeholder="Title..." value={newMemTitle} onChange={(e) => setNewMemTitle(e.target.value)} />
+                  <input className="fc-input" placeholder="Architecture note or convention..." value={newMemBody} onChange={(e) => setNewMemBody(e.target.value)} />
                   <button
                     type="button"
                     className="fc-btn fc-btn--primary"
                     onClick={async () => {
                       if (!api || !newMemTitle.trim()) return
-                      const updated = await api.saveMemory({
-                        id: `mem_${Date.now()}`,
-                        title: newMemTitle.trim(),
-                        content: newMemBody.trim(),
-                        scope: "project",
-                        updatedAt: new Date().toLocaleDateString(),
-                      })
-                      setMemories(updated)
+                      setMemories(
+                        await api.saveMemory({
+                          id: `mem_${Date.now()}`,
+                          title: newMemTitle.trim(),
+                          content: newMemBody.trim(),
+                          scope: "project",
+                          updatedAt: new Date().toLocaleDateString(),
+                        })
+                      )
                       setNewMemTitle("")
                       setNewMemBody("")
-                      notify("Saved memory note locally")
                     }}
                   >
                     Save
                   </button>
                 </div>
                 {memories.map((m) => (
-                  <div key={m.id} className="fc-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div key={m.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
                     <div>
-                      <strong>{m.title}</strong>
-                      <div style={{ color: "var(--text-muted)", fontSize: 12 }}>{m.content}</div>
+                      <strong>{m.title}</strong> — <span style={{ color: "var(--text-muted)" }}>{m.content}</span>
                     </div>
                     <button
                       type="button"
                       className="fc-btn fc-btn--sm fc-btn--danger"
                       onClick={async () => api && setMemories(await api.deleteMemory(m.id))}
                     >
-                      <IconTrash size={13} />
+                      <IconTrash size={12} />
                     </button>
                   </div>
                 ))}
               </div>
             </div>
-          )}
+          </div>
+        )}
 
-          {section === "agents" && (
-            <div className="fc-scroll" style={{ padding: 24, display: "grid", gap: 18 }}>
-              <div>
-                <h2 style={{ margin: 0 }}>Agents & Autonomy Modes</h2>
-                <p style={{ margin: "4px 0 0", color: "var(--text-muted)" }}>
-                  Select a specialized agent persona and configure how much autonomy FOXCODE has on your machine.
-                </p>
-              </div>
-              <div className="fc-card">
-                <div className="fc-section-label">Autonomy Mode</div>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
-                  {(
-                    [
-                      ["manual", "Manual", "Asks confirmation before every file write, delete, git commit, or shell command."],
-                      ["controlled", "Controlled", "Reads & searches automatically; asks before destructive actions or publishing."],
-                      ["high", "High Autonomy", "Executes edits & tests independently while guarding deletes and commits."],
-                    ] as const
-                  ).map(([mode, title, desc]) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      className="fc-card"
-                      style={{
-                        textAlign: "left",
-                        cursor: "pointer",
-                        borderColor: settings.autonomyMode === mode ? "var(--fox)" : "var(--border)",
-                        background: settings.autonomyMode === mode ? "rgba(255, 107, 26, 0.12)" : "var(--bg)",
-                      }}
-                      onClick={() => void handleChangeAutonomy(mode)}
-                    >
-                      <strong style={{ color: settings.autonomyMode === mode ? "var(--fox-soft)" : "var(--text)" }}>{title}</strong>
-                      <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--text-muted)" }}>{desc}</p>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="fc-card">
-                <div className="fc-section-label">Active Agent Role</div>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
-                  {AGENT_ROLES.map((role) => {
-                    const active = settings.activeAgentRole === role.name
-                    return (
-                      <button
-                        key={role.name}
-                        type="button"
-                        className="fc-card"
-                        style={{
-                          textAlign: "left",
-                          cursor: "pointer",
-                          borderColor: active ? "var(--accent)" : "var(--border)",
-                          background: active ? "rgba(139, 92, 246, 0.12)" : "var(--bg)",
-                        }}
-                        onClick={async () => {
-                          setSettings((s) => ({ ...s, activeAgentRole: role.name }))
-                          if (api) await api.updateSettings({ activeAgentRole: role.name })
-                          notify(`Active agent: ${role.name}`)
-                        }}
-                      >
-                        <strong>{role.name}</strong>
-                        <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--text-muted)" }}>{role.desc}</p>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {section === "git" && (
-            <div className="fc-scroll" style={{ padding: 24, display: "grid", gap: 18 }}>
+        {section === "git" && (
+          <div className="fc-scroll">
+            <div className="fc-page">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div>
-                  <h2 style={{ margin: 0 }}>Git & Deployment Center</h2>
+                  <h2 style={{ margin: 0 }}>Git & GitHub</h2>
                   <p style={{ margin: "4px 0 0", color: "var(--text-muted)" }}>
-                    Inspect working tree status, review diffs, commit changes, or run GitHub / Cloudflare / Vercel CLI workflows.
+                    Manage branches, review diffs, commit safely, and browse or clone repositories from GitHub.
                   </p>
                 </div>
                 <button type="button" className="fc-btn" onClick={() => void refreshGit()}>
-                  Refresh Status
+                  Refresh
                 </button>
               </div>
 
-              <div className="fc-card" style={{ display: "grid", gap: 12 }}>
-                <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                  <strong>Repository Status:</strong>
+              <div className="fc-card" style={{ display: "grid", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <strong>Local Repository</strong>
                   {gitStatus?.isRepo ? (
                     <span className="fc-badge fc-badge--ok">Branch: {gitStatus.branch}</span>
                   ) : (
-                    <span className="fc-badge">Not a Git repo (or no project opened)</span>
+                    <button
+                      type="button"
+                      className="fc-btn fc-btn--sm"
+                      onClick={async () => {
+                        if (!api || !project) return
+                        await api.gitInit()
+                        await refreshGit()
+                        notify("Initialized Git repository")
+                      }}
+                    >
+                      Initialize Git
+                    </button>
                   )}
                 </div>
                 {gitStatus?.isRepo && (
                   <>
-                    <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <input
+                        className="fc-input"
+                        style={{ maxWidth: 220 }}
+                        placeholder="New branch name..."
+                        value={newBranchName}
+                        onChange={(e) => setNewBranchName(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="fc-btn fc-btn--sm"
+                        onClick={async () => {
+                          if (!api || !newBranchName.trim()) return
+                          await api.gitCheckout(newBranchName.trim(), true)
+                          setNewBranchName("")
+                          await refreshGit()
+                        }}
+                      >
+                        Create Branch
+                      </button>
+                      <button type="button" className="fc-btn fc-btn--sm" onClick={async () => { if (api) { await api.gitPull(); await refreshGit() } }}>
+                        Pull
+                      </button>
+                      <button
+                        type="button"
+                        className="fc-btn fc-btn--sm"
+                        onClick={() =>
+                          setApproval({
+                            title: "Push to Remote",
+                            detail: `Push commits on branch "${gitStatus.branch}" to remote origin?`,
+                            risk: "medium",
+                            onApprove: async () => {
+                              if (!api) return
+                              const r = await api.gitPush()
+                              notify(r.ok ? "Pushed to remote." : `Push failed: ${r.stderr}`)
+                            },
+                          })
+                        }
+                      >
+                        Push
+                      </button>
+                    </div>
+                    <div style={{ fontSize: 12, fontFamily: "monospace", color: "var(--text-muted)", whiteSpace: "pre-wrap" }}>
                       {gitStatus.files.length === 0
                         ? "Working tree clean."
                         : gitStatus.files.map((f) => `${f.indexStatus}${f.workTreeStatus} ${f.path}`).join("\n")}
@@ -1074,134 +1382,166 @@ export default function App() {
                       <input
                         className="fc-input"
                         placeholder="Commit message..."
-                        value={commitMessage}
-                        onChange={(e) => setCommitMessage(e.target.value)}
+                        value={commitMsg}
+                        onChange={(e) => setCommitMsg(e.target.value)}
                       />
                       <button
                         type="button"
                         className="fc-btn fc-btn--primary"
-                        disabled={!commitMessage.trim()}
-                        onClick={() => void handleGitCommit()}
+                        disabled={!commitMsg.trim()}
+                        onClick={() =>
+                          setApproval({
+                            title: "Confirm Git Commit",
+                            detail: `Stage all changes and commit with message: "${commitMsg.trim()}"`,
+                            risk: "medium",
+                            onApprove: async () => {
+                              if (!api) return
+                              const r = await api.gitCommit(commitMsg.trim())
+                              notify(r.ok ? `Committed: ${commitMsg.trim()}` : `Commit failed: ${r.output}`)
+                              setCommitMsg("")
+                              await refreshGit()
+                            },
+                          })
+                        }
                       >
-                        Stage & Commit
+                        Commit
                       </button>
                     </div>
+                    {gitLogEntries.length > 0 && (
+                      <div style={{ fontSize: 11.5, color: "var(--text-muted)", display: "grid", gap: 3 }}>
+                        {gitLogEntries.slice(0, 6).map((c) => (
+                          <div key={c.hash}>
+                            <code>{c.hash}</code> {c.subject} ({c.relative})
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </>
                 )}
               </div>
 
               <div className="fc-card" style={{ display: "grid", gap: 10 }}>
-                <div className="fc-section-label">Deployment CLI Checks (Runs Real Local CLI in Terminal)</div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                  <button type="button" className="fc-btn" onClick={() => void performRunCommand("gh auth status")}>
-                    Check GitHub CLI (`gh`)
-                  </button>
-                  <button type="button" className="fc-btn" onClick={() => void performRunCommand("npx wrangler --version")}>
-                    Check Cloudflare (`wrangler`)
-                  </button>
-                  <button type="button" className="fc-btn" onClick={() => void performRunCommand("npx vercel --version")}>
-                    Check Vercel CLI
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {section === "providers" && (
-            <div className="fc-scroll" style={{ padding: 24, display: "grid", gap: 18 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <div>
-                  <h2 style={{ margin: 0 }}>Universal AI Provider Manager</h2>
-                  <p style={{ margin: "4px 0 0", color: "var(--text-muted)" }}>
-                    Connect API-key providers, custom endpoints, or local models (Ollama & LM Studio). Keys are encrypted via OS vault.
-                  </p>
-                </div>
-                <button type="button" className="fc-btn fc-btn--primary" onClick={() => void handleDetectLocal()}>
-                  Detect Local Models
-                </button>
-              </div>
-
-              {localModelsInfo && (
-                <div className="fc-card">
-                  <strong>Local Detection:</strong> Ollama:{" "}
-                  {localModelsInfo.ollama.running ? `Running (${localModelsInfo.ollama.models.join(", ") || "no models"})` : "Not running"} •
-                  LM Studio:{" "}
-                  {localModelsInfo.lmstudio.running ? `Running (${localModelsInfo.lmstudio.models.join(", ") || "no models"})` : "Not running"}
-                </div>
-              )}
-
-              <form className="fc-card" onSubmit={handleSaveProvider} style={{ display: "grid", gap: 10 }}>
-                <div className="fc-section-label">Add / Update Provider Profile</div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
-                  <select
-                    className="fc-select"
-                    value={provKind}
-                    onChange={(e) => {
-                      const k = e.target.value as ProviderKind
-                      setProvKind(k)
-                      setProvName(PROVIDER_DEFAULTS[k].label)
-                      setProvBaseUrl(PROVIDER_DEFAULTS[k].baseUrl)
-                      setProvModel(PROVIDER_DEFAULTS[k].modelId)
-                      setProvAuth(PROVIDER_DEFAULTS[k].authScheme)
-                    }}
-                  >
-                    {Object.entries(PROVIDER_DEFAULTS).map(([k, info]) => (
-                      <option key={k} value={k}>
-                        {info.label}
-                      </option>
-                    ))}
-                  </select>
-                  <input className="fc-input" placeholder="Profile name" value={provName} onChange={(e) => setProvName(e.target.value)} required />
-                  <input className="fc-input" placeholder="Model ID (e.g. gpt-4o-mini)" value={provModel} onChange={(e) => setProvModel(e.target.value)} required />
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: "2fr 2fr 1fr", gap: 10 }}>
-                  <input className="fc-input" placeholder="Base URL" value={provBaseUrl} onChange={(e) => setProvBaseUrl(e.target.value)} required />
-                  <input
-                    type="password"
-                    className="fc-input"
-                    placeholder={PROVIDER_DEFAULTS[provKind].needsKey ? "API Key (encrypted via OS vault)" : "Optional API Key"}
-                    value={provKey}
-                    onChange={(e) => setProvKey(e.target.value)}
-                  />
-                  <button type="submit" className="fc-btn fc-btn--primary">
-                    Save Provider
-                  </button>
-                </div>
-              </form>
-
-              <div style={{ display: "grid", gap: 10 }}>
-                {providers.length === 0 ? (
-                  <div className="fc-card" style={{ color: "var(--text-muted)" }}>
-                    No providers saved yet. Add one above or click "Detect Local Models".
-                  </div>
-                ) : (
-                  providers.map((p) => (
-                    <div key={p.id} className="fc-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-                      <div>
-                        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                          <strong>{p.name}</strong>
-                          <span className="fc-badge">{p.modelId}</span>
-                          {settings.activeProviderId === p.id && <span className="fc-badge fc-badge--fox">Active</span>}
-                          {p.status === "healthy" && <span className="fc-badge fc-badge--ok">Healthy</span>}
-                          {p.status === "error" && <span className="fc-badge fc-badge--warn">Error</span>}
-                        </div>
-                        <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
-                          {p.baseUrl} • {p.hasKey ? `Key: ${p.keyPreview}` : "No key required"}
-                        </div>
-                      </div>
+                <div className="fc-section-label">GitHub Account Integration</div>
+                {githubAccount ? (
+                  <>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span>
+                        Connected as <strong>@{githubAccount.login}</strong>
+                      </span>
                       <div style={{ display: "flex", gap: 6 }}>
                         <button
                           type="button"
                           className="fc-btn fc-btn--sm"
                           onClick={async () => {
                             if (!api) return
-                            const updated = await api.updateSettings({ activeProviderId: p.id })
-                            setSettings(updated)
-                            notify(`Active provider set to ${p.name}`)
+                            const r = await api.listGitHubRepos()
+                            if (r.ok) setGithubRepos(r.repos)
+                            else notify(r.error || "Could not load repos")
                           }}
                         >
-                          Use
+                          Load My Repos
                         </button>
+                        <button
+                          type="button"
+                          className="fc-btn fc-btn--sm fc-btn--danger"
+                          onClick={async () => {
+                            if (!api) return
+                            await api.disconnectGitHub()
+                            setGithubAccount(null)
+                            setGithubRepos([])
+                          }}
+                        >
+                          Disconnect
+                        </button>
+                      </div>
+                    </div>
+                    {githubRepos.map((repo) => (
+                      <div key={repo.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
+                        <span>
+                          <strong>{repo.fullName}</strong> {repo.private && <span className="fc-badge">Private</span>}
+                        </span>
+                        <button
+                          type="button"
+                          className="fc-btn fc-btn--sm"
+                          onClick={async () => {
+                            if (!api) return
+                            const res = await api.cloneGitHubRepo(repo.cloneUrl)
+                            if (!res.canceled && res.ok && res.project) {
+                              setProject(res.project)
+                              setTree(res.tree || [])
+                              setSection("workspace")
+                              notify(`Cloned ${repo.name}`)
+                            } else if (res.error) notify(res.error)
+                          }}
+                        >
+                          Clone
+                        </button>
+                      </div>
+                    ))}
+                  </>
+                ) : (
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      type="password"
+                      className="fc-input"
+                      placeholder="GitHub Personal Access Token (encrypted in OS vault)"
+                      value={githubTokenInput}
+                      onChange={(e) => setGithubTokenInput(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="fc-btn fc-btn--primary"
+                      onClick={async () => {
+                        if (!api) return
+                        const res = await api.connectGitHub(githubTokenInput)
+                        if (res.ok && res.account) {
+                          setGithubAccount(res.account)
+                          setGithubTokenInput("")
+                          notify(`Connected GitHub @${res.account.login}`)
+                        } else {
+                          notify(res.error || "GitHub token rejected")
+                        }
+                      }}
+                    >
+                      Connect
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {section === "settings" && (
+          <div className="fc-scroll">
+            <div className="fc-page">
+              <div>
+                <h2 style={{ margin: 0 }}>Settings & Security</h2>
+                <p style={{ margin: "4px 0 0", color: "var(--text-muted)" }}>
+                  Configure AI providers, autonomy, permissions, appearance, updates, and backups.
+                </p>
+              </div>
+
+              <div className="fc-card" style={{ display: "grid", gap: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span className="fc-section-label" style={{ margin: 0 }}>Connected AI Providers</span>
+                  <button type="button" className="fc-btn fc-btn--primary fc-btn--sm" onClick={() => setWizardOpen(true)}>
+                    Add / Update Provider
+                  </button>
+                </div>
+                {providers.length === 0 ? (
+                  <div style={{ color: "var(--text-muted)" }}>No provider configured yet.</div>
+                ) : (
+                  providers.map((p) => (
+                    <div key={p.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
+                      <div>
+                        <strong>{p.name}</strong> <span className="fc-badge">{p.modelId}</span>{" "}
+                        {p.status === "healthy" && <span className="fc-badge fc-badge--ok">Connected</span>}
+                        <div style={{ color: "var(--text-muted)", fontSize: 11.5 }}>
+                          {p.baseUrl} • {p.hasKey ? `Key ${p.keyPreview}` : "No key required"}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", gap: 6 }}>
                         <button
                           type="button"
                           className="fc-btn fc-btn--sm"
@@ -1217,437 +1557,442 @@ export default function App() {
                         <button
                           type="button"
                           className="fc-btn fc-btn--sm fc-btn--danger"
-                          onClick={async () => {
-                            if (!api) return
-                            await api.removeProvider(p.id)
-                            setProviders(await api.getProviders())
-                            notify(`Removed ${p.name}`)
-                          }}
+                          onClick={async () => api && setProviders(await api.removeProvider(p.id))}
                         >
-                          <IconTrash size={13} />
+                          <IconTrash size={12} />
                         </button>
                       </div>
                     </div>
                   ))
                 )}
               </div>
-            </div>
-          )}
-
-          {section === "skills" && (
-            <div className="fc-scroll" style={{ padding: 24, display: "grid", gap: 18 }}>
-              <div>
-                <h2 style={{ margin: 0 }}>Skills & MCP Servers</h2>
-                <p style={{ margin: "4px 0 0", color: "var(--text-muted)" }}>
-                  Create reusable instruction skills for the AI agent and manage local Model Context Protocol (MCP) server configs.
-                </p>
-              </div>
 
               <div className="fc-card" style={{ display: "grid", gap: 10 }}>
-                <div className="fc-section-label">Add Custom Skill</div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                  <input className="fc-input" placeholder="Skill name" value={newSkillName} onChange={(e) => setNewSkillName(e.target.value)} />
-                  <input className="fc-input" placeholder="Short description" value={newSkillDesc} onChange={(e) => setNewSkillDesc(e.target.value)} />
+                <div className="fc-section-label">Editor & Appearance</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
+                  <label className="fc-field">
+                    <span>Theme</span>
+                    <select
+                      className="fc-select"
+                      value={settings.theme}
+                      onChange={async (e) => {
+                        const theme = e.target.value as "dark" | "light"
+                        setSettings((s) => ({ ...s, theme }))
+                        await api?.updateSettings({ theme })
+                      }}
+                    >
+                      <option value="dark">Dark</option>
+                      <option value="light">Light</option>
+                    </select>
+                  </label>
+                  <label className="fc-field">
+                    <span>Autonomy Mode</span>
+                    <select
+                      className="fc-select"
+                      value={settings.autonomyMode}
+                      onChange={async (e) => {
+                        const mode = e.target.value as AutonomyMode
+                        setSettings((s) => ({ ...s, autonomyMode: mode }))
+                        await api?.updateSettings({ autonomyMode: mode })
+                      }}
+                    >
+                      <option value="manual">Manual (Ask Every Action)</option>
+                      <option value="controlled">Controlled</option>
+                      <option value="high">High Autonomy</option>
+                    </select>
+                  </label>
+                  <label className="fc-field">
+                    <span>Editor Font Size</span>
+                    <input
+                      type="number"
+                      min={11}
+                      max={22}
+                      className="fc-input"
+                      value={settings.fontSize}
+                      onChange={async (e) => {
+                        const fontSize = Math.min(22, Math.max(11, Number(e.target.value) || 13))
+                        setSettings((s) => ({ ...s, fontSize }))
+                        await api?.updateSettings({ fontSize })
+                      }}
+                    />
+                  </label>
                 </div>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <input className="fc-input" placeholder="Instructions injected when skill is active..." value={newSkillPrompt} onChange={(e) => setNewSkillPrompt(e.target.value)} />
-                  <button
-                    type="button"
-                    className="fc-btn fc-btn--primary"
-                    onClick={async () => {
-                      if (!api || !newSkillName.trim()) return
-                      setSkills(
-                        await api.saveSkill({
-                          id: `skill_${Date.now()}`,
-                          name: newSkillName.trim(),
-                          description: newSkillDesc.trim(),
-                          instructions: newSkillPrompt.trim(),
-                          scope: "user",
-                          enabled: true,
-                        })
-                      )
-                      setNewSkillName("")
-                      setNewSkillDesc("")
-                      setNewSkillPrompt("")
-                      notify("Skill added")
+                <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={settings.autosaveEnabled}
+                    onChange={async () => {
+                      const autosaveEnabled = !settings.autosaveEnabled
+                      setSettings((s) => ({ ...s, autosaveEnabled }))
+                      await api?.updateSettings({ autosaveEnabled })
                     }}
-                  >
-                    Add Skill
-                  </button>
-                </div>
-                {skills.map((sk) => (
-                  <div key={sk.id} className="fc-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <div>
-                      <strong>{sk.name}</strong>
-                      <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{sk.description || sk.instructions}</div>
-                    </div>
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <button
-                        type="button"
-                        className={`fc-btn fc-btn--sm ${sk.enabled ? "fc-btn--primary" : ""}`}
-                        onClick={async () => api && setSkills(await api.saveSkill({ ...sk, enabled: !sk.enabled }))}
-                      >
-                        {sk.enabled ? "Enabled" : "Disabled"}
-                      </button>
-                      <button
-                        type="button"
-                        className="fc-btn fc-btn--sm fc-btn--danger"
-                        onClick={async () => api && setSkills(await api.deleteSkill(sk.id))}
-                      >
-                        <IconTrash size={13} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  />
+                  <span>Enable automatic saving (with crash-safe atomic writes)</span>
+                </label>
               </div>
 
-              <div className="fc-card" style={{ display: "grid", gap: 10 }}>
-                <div className="fc-section-label">MCP Servers (Untrusted by default until approved)</div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr auto", gap: 8 }}>
-                  <input className="fc-input" placeholder="Server name" value={newMcpName} onChange={(e) => setNewMcpName(e.target.value)} />
-                  <input className="fc-input" placeholder="stdio command or HTTP URL" value={newMcpCmd} onChange={(e) => setNewMcpCmd(e.target.value)} />
-                  <button
-                    type="button"
-                    className="fc-btn fc-btn--primary"
-                    onClick={async () => {
-                      if (!api || !newMcpName.trim()) return
-                      setMcpServers(
-                        await api.saveMcpServer({
-                          id: `mcp_${Date.now()}`,
-                          name: newMcpName.trim(),
-                          transport: newMcpCmd.startsWith("http") ? "http" : "stdio",
-                          commandOrUrl: newMcpCmd.trim(),
-                          enabled: false,
-                          trusted: false,
-                          status: "configured",
-                        })
-                      )
-                      setNewMcpName("")
-                      setNewMcpCmd("")
-                      notify("MCP server saved locally")
-                    }}
-                  >
-                    Add MCP
-                  </button>
-                </div>
-                {mcpServers.map((srv) => (
-                  <div key={srv.id} className="fc-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <div>
-                      <strong>{srv.name}</strong> <span className="fc-badge">{srv.transport}</span>
-                      <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{srv.commandOrUrl}</div>
-                    </div>
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <button
-                        type="button"
-                        className="fc-btn fc-btn--sm"
-                        onClick={async () => api && setMcpServers(await api.saveMcpServer({ ...srv, trusted: !srv.trusted }))}
-                      >
-                        {srv.trusted ? "Trusted" : "Trust"}
-                      </button>
-                      <button
-                        type="button"
-                        className="fc-btn fc-btn--sm fc-btn--danger"
-                        onClick={async () => api && setMcpServers(await api.deleteMcpServer(srv.id))}
-                      >
-                        <IconTrash size={13} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {section === "settings" && (
-            <div className="fc-scroll" style={{ padding: 24, display: "grid", gap: 18 }}>
-              <div>
-                <h2 style={{ margin: 0 }}>Settings & Granular Permissions</h2>
-                <p style={{ margin: "4px 0 0", color: "var(--text-muted)" }}>
-                  All preferences and encrypted secrets remain strictly local on your machine.
-                </p>
-              </div>
-
-              <div className="fc-card" style={{ display: "grid", gap: 10 }}>
-                <div className="fc-section-label">Granular Tool Permissions</div>
+              <div className="fc-card" style={{ display: "grid", gap: 8 }}>
+                <div className="fc-section-label">Permissions & Safety</div>
                 {(
                   [
-                    ["filesystemRead", "Filesystem Read (inside active workspace)"],
-                    ["filesystemWrite", "Filesystem Write (with automatic backup snapshots)"],
-                    ["filesystemDelete", "Filesystem Delete (guarded)"],
-                    ["terminal", "Integrated Terminal Execution"],
-                    ["gitWrite", "Git Staging & Commits"],
-                    ["network", "Network Requests (AI providers / localhost)"],
-                    ["deploy", "External Deployments"],
+                    ["filesystemWrite", "Allow editing files inside active project"],
+                    ["filesystemDelete", "Allow deleting files (backup created first)"],
+                    ["terminal", "Allow integrated terminal execution"],
+                    ["gitWrite", "Allow Git commits & pushes (still confirmed)"],
+                    ["sensitiveFiles", "Allow reading/editing sensitive files (.env, keys)"],
                   ] as const
-                ).map(([key, label]) => (
-                  <label key={key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}>
+                ).map(([k, label]) => (
+                  <label key={k} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}>
                     <span>{label}</span>
                     <input
                       type="checkbox"
-                      checked={settings.permissions[key]}
-                      onChange={() => void handleTogglePermission(key)}
+                      checked={settings.permissions[k]}
+                      onChange={async () => {
+                        const permissions = { ...settings.permissions, [k]: !settings.permissions[k] }
+                        setSettings((s) => ({ ...s, permissions }))
+                        await api?.updateSettings({ permissions })
+                      }}
                     />
                   </label>
                 ))}
               </div>
 
-              <div className="fc-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div className="fc-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
                 <div>
-                  <strong>Storage & Appearance</strong>
+                  <strong>Data, Updates & Task History ({taskHistory.length})</strong>
                   <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                    Data directory: {appInfo?.userDataPath || "Electron userData"}
+                    Version {appInfo?.version || "2.0.0"} • Vault:{" "}
+                    {appInfo?.safeStorageAvailable ? "OS Encrypted" : "Local"}
+                    {updateInfo && (updateInfo.updateAvailable ? ` • v${updateInfo.latestVersion} available!` : " • Up to date")}
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
-                  <button type="button" className="fc-btn" onClick={() => void handleToggleTheme()}>
-                    Switch to {settings.theme === "dark" ? "Light" : "Dark"} Theme
-                  </button>
                   <button
                     type="button"
-                    className="fc-btn"
+                    className="fc-btn fc-btn--sm"
                     onClick={async () => {
-                      setSettings((s) => ({ ...s, onboardingCompleted: false }))
-                      if (api) await api.updateSettings({ onboardingCompleted: false })
+                      if (!api) return
+                      const res = await api.checkForUpdates()
+                      setUpdateInfo(res)
+                      notify(res.updateAvailable ? `Update v${res.latestVersion} available` : "FOXCODE is up to date")
                     }}
                   >
-                    Show Onboarding Banner
+                    Check Updates
                   </button>
+                  <button type="button" className="fc-btn fc-btn--sm" onClick={() => void handleExportSettings()}>
+                    Export Settings
+                  </button>
+                  <label className="fc-btn fc-btn--sm" style={{ cursor: "pointer" }}>
+                    Import
+                    <input type="file" accept=".json" hidden onChange={(e) => void handleImportSettings(e)} />
+                  </label>
                 </div>
               </div>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
-        {/* Bottom Panel */}
-        <section className={`fc-bottom ${bottomCollapsed ? "fc-bottom--collapsed" : ""}`}>
-          <div className="fc-bottom__tabs">
-            <div className="fc-tab-group">
+        {/* Resizable Bottom Panel */}
+        {!bottomCollapsed && <div className="fc-resizer-h" onMouseDown={startBottomDrag} />}
+        <section className="fc-bottom" style={{ height: bottomCollapsed ? 34 : bottomHeight }}>
+          <div className="fc-bottom__bar">
+            <div className="fc-bottom__tabs">
               <button
                 type="button"
                 className={`fc-tab ${bottomTab === "terminal" ? "fc-tab--active" : ""}`}
                 onClick={() => { setBottomTab("terminal"); setBottomCollapsed(false) }}
               >
-                <IconTerminal size={13} /> Terminal
-              </button>
-              <button
-                type="button"
-                className={`fc-tab ${bottomTab === "logs" ? "fc-tab--active" : ""}`}
-                onClick={() => { setBottomTab("logs"); setBottomCollapsed(false) }}
-              >
-                Build Logs ({logs.length})
-              </button>
-              <button
-                type="button"
-                className={`fc-tab ${bottomTab === "diff" ? "fc-tab--active" : ""}`}
-                onClick={() => { setBottomTab("diff"); setBottomCollapsed(false); void refreshGit() }}
-              >
-                Git Diff
+                <IconTerminal size={12} /> Terminal
               </button>
               <button
                 type="button"
                 className={`fc-tab ${bottomTab === "preview" ? "fc-tab--active" : ""}`}
                 onClick={() => { setBottomTab("preview"); setBottomCollapsed(false) }}
               >
-                Browser Preview
+                Live Preview
+              </button>
+              <button
+                type="button"
+                className={`fc-tab ${bottomTab === "diff" ? "fc-tab--active" : ""}`}
+                onClick={() => { setBottomTab("diff"); setBottomCollapsed(false); void refreshGit() }}
+              >
+                Diff
+              </button>
+              <button
+                type="button"
+                className={`fc-tab ${bottomTab === "logs" ? "fc-tab--active" : ""}`}
+                onClick={() => { setBottomTab("logs"); setBottomCollapsed(false) }}
+              >
+                Activity ({logs.length})
               </button>
             </div>
-            <div style={{ display: "flex", gap: 6 }}>
-              {termRunning && (
-                <button type="button" className="fc-btn fc-btn--sm fc-btn--danger" onClick={() => void api?.killCommand()}>
-                  Stop Process
-                </button>
+            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              {bottomTab === "terminal" && !bottomCollapsed && (
+                <>
+                  <button
+                    type="button"
+                    className="fc-btn fc-btn--sm"
+                    onClick={async () => {
+                      if (!api) return
+                      const s = await api.createTerminal()
+                      setTerminals((prev) => [...prev, s])
+                      setActiveTermId(s.id)
+                    }}
+                  >
+                    + Session
+                  </button>
+                  {activeTerminal?.running && (
+                    <button
+                      type="button"
+                      className="fc-btn fc-btn--sm fc-btn--danger"
+                      onClick={() => activeTerminal && void api?.killTerminal(activeTerminal.id)}
+                    >
+                      Stop
+                    </button>
+                  )}
+                </>
               )}
               <button type="button" className="fc-btn fc-btn--sm" onClick={() => setBottomCollapsed((c) => !c)}>
-                {bottomCollapsed ? "Expand" : "Collapse"}
+                {bottomCollapsed ? "Show" : "Hide"}
               </button>
             </div>
           </div>
 
-          {!bottomCollapsed && (
+          {!bottomCollapsed && bottomTab === "terminal" && (
             <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-              {bottomTab === "terminal" && (
-                <>
-                  <div
-                    className="fc-scroll"
-                    style={{
-                      fontFamily: "'JetBrains Mono', Consolas, monospace",
-                      fontSize: 12,
-                      whiteSpace: "pre-wrap",
-                      background: "var(--bg)",
+              {terminals.length > 1 && (
+                <div style={{ display: "flex", gap: 4, padding: "4px 8px", borderBottom: "1px solid var(--border)" }}>
+                  {terminals.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`fc-tab ${t.id === activeTerminal?.id ? "fc-tab--active" : ""}`}
+                      onClick={() => setActiveTermId(t.id)}
+                    >
+                      {t.title}
+                      <span
+                        onClick={async (e) => {
+                          e.stopPropagation()
+                          if (!api) return
+                          const rest = await api.closeTerminal(t.id)
+                          setTerminals(rest)
+                          if (t.id === activeTermId && rest[0]) setActiveTermId(rest[0].id)
+                        }}
+                      >
+                        ×
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div
+                ref={termScrollRef}
+                className="fc-scroll"
+                style={{ fontFamily: "'JetBrains Mono', Consolas, monospace", fontSize: 11.8, whiteSpace: "pre-wrap", background: "var(--bg)" }}
+              >
+                {activeTerminal?.output || "FOXCODE Terminal ready."}
+              </div>
+              {lastErrorHint && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "5px 10px",
+                    background: "rgba(239, 68, 68, 0.1)",
+                    borderTop: "1px solid rgba(239, 68, 68, 0.28)",
+                    fontSize: 11.5,
+                  }}
+                >
+                  <span>Fox noticed: {lastErrorHint}</span>
+                  <button
+                    type="button"
+                    className="fc-btn fc-btn--sm"
+                    onClick={() => {
+                      setShowBuddy(true)
+                      void handleSendChat(undefined, `Explain and fix this error: ${lastErrorHint}`)
                     }}
                   >
-                    {termOutput}
-                    <div ref={termEndRef} />
-                  </div>
-                  <form
-                    onSubmit={handleRunTerminal}
-                    style={{ display: "flex", gap: 8, padding: "6px 10px", borderTop: "1px solid var(--border)" }}
-                  >
-                    <span style={{ alignSelf: "center", color: "var(--fox-soft)", fontFamily: "monospace" }}>$</span>
-                    <input
-                      className="fc-input"
-                      style={{ fontFamily: "'JetBrains Mono', Consolas, monospace" }}
-                      placeholder="Run shell command in active project (e.g. npm run build, git status, ls)..."
-                      value={termInput}
-                      onChange={(e) => setTermInput(e.target.value)}
-                    />
-                    <button type="submit" className="fc-btn fc-btn--sm fc-btn--primary" disabled={termRunning || !termInput.trim()}>
-                      Run
-                    </button>
-                    <button type="button" className="fc-btn fc-btn--sm" onClick={() => setTermOutput("")}>
-                      Clear
-                    </button>
-                  </form>
-                </>
-              )}
-
-              {bottomTab === "logs" && (
-                <div className="fc-scroll" style={{ fontFamily: "monospace", fontSize: 12 }}>
-                  {logs.length === 0 ? "No activity recorded yet." : logs.map((l, i) => <div key={i}>{l}</div>)}
+                    Ask Fox
+                  </button>
                 </div>
               )}
+              <form
+                onSubmit={handleTerminalSubmit}
+                style={{ display: "flex", gap: 6, padding: "5px 10px", borderTop: "1px solid var(--border)" }}
+              >
+                <span style={{ alignSelf: "center", color: "var(--fox-soft)", fontFamily: "monospace" }}>$</span>
+                <input
+                  className="fc-input"
+                  style={{ fontFamily: "'JetBrains Mono', Consolas, monospace", padding: "5px 8px" }}
+                  placeholder="Enter shell command (e.g. npm run dev, npm test, git status)..."
+                  value={termInput}
+                  onChange={(e) => setTermInput(e.target.value)}
+                />
+                <button type="submit" className="fc-btn fc-btn--sm fc-btn--primary" disabled={!termInput.trim()}>
+                  Run
+                </button>
+                <button
+                  type="button"
+                  className="fc-btn fc-btn--sm"
+                  onClick={async () => {
+                    if (!api || !activeTerminal) return
+                    setTerminals(await api.clearTerminal(activeTerminal.id))
+                  }}
+                >
+                  Clear
+                </button>
+              </form>
+            </div>
+          )}
 
-              {bottomTab === "diff" && (
-                <div className="fc-scroll" style={{ fontFamily: "monospace", fontSize: 12, whiteSpace: "pre-wrap" }}>
-                  {gitDiffText || "No diff loaded. Click Refresh Status in Git & Deploy or open a Git project."}
-                </div>
-              )}
-
-              {bottomTab === "preview" && (
-                <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
-                  <div style={{ display: "flex", gap: 8, padding: "6px 10px", borderBottom: "1px solid var(--border)" }}>
-                    <input className="fc-input" value={previewUrl} onChange={(e) => setPreviewUrl(e.target.value)} />
-                    <button type="button" className="fc-btn fc-btn--sm fc-btn--primary" onClick={() => setLoadedPreviewUrl(previewUrl)}>
-                      Load
-                    </button>
-                    <button type="button" className="fc-btn fc-btn--sm" onClick={() => void api?.openExternal(previewUrl)}>
-                      Open Browser
-                    </button>
-                  </div>
-                  {loadedPreviewUrl ? (
-                    <iframe
-                      title="Localhost Preview"
-                      src={loadedPreviewUrl}
-                      style={{ flex: 1, border: "none", background: "#ffffff" }}
-                    />
-                  ) : (
-                    <div className="fc-scroll" style={{ color: "var(--text-muted)" }}>
-                      Enter a localhost URL (for example http://localhost:5173) and click Load.
-                    </div>
-                  )}
+          {!bottomCollapsed && bottomTab === "preview" && (
+            <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+              <div style={{ display: "flex", gap: 6, padding: "5px 10px", borderBottom: "1px solid var(--border)" }}>
+                <input className="fc-input" value={previewUrl} onChange={(e) => setPreviewUrl(e.target.value)} />
+                <button type="button" className="fc-btn fc-btn--sm fc-btn--primary" onClick={() => { setLoadedPreviewUrl(previewUrl); setPreviewKey((k) => k + 1) }}>
+                  Refresh
+                </button>
+                {project?.devCommand && (
+                  <button type="button" className="fc-btn fc-btn--sm" onClick={() => void executeTerminalCommand(project.devCommand!)}>
+                    <IconPlay size={11} /> Start Server
+                  </button>
+                )}
+                <button type="button" className="fc-btn fc-btn--sm" onClick={() => void api?.openExternal(previewUrl)}>
+                  Open External
+                </button>
+              </div>
+              {loadedPreviewUrl ? (
+                <iframe
+                  key={previewKey}
+                  title="FOXCODE Live Preview"
+                  src={loadedPreviewUrl}
+                  style={{ flex: 1, border: "none", background: "#fff" }}
+                />
+              ) : (
+                <div className="fc-scroll" style={{ color: "var(--text-muted)" }}>
+                  Run your dev server or click Start Server — FOXCODE detects localhost URLs automatically for live preview.
                 </div>
               )}
             </div>
           )}
+
+          {!bottomCollapsed && bottomTab === "diff" && (
+            <div className="fc-scroll" style={{ fontFamily: "'JetBrains Mono', Consolas, monospace", fontSize: 11.8, whiteSpace: "pre-wrap" }}>
+              {gitDiff || "No unstaged changes."}
+            </div>
+          )}
+
+          {!bottomCollapsed && bottomTab === "logs" && (
+            <div className="fc-scroll" style={{ fontFamily: "'JetBrains Mono', Consolas, monospace", fontSize: 11.5 }}>
+              {logs.length === 0 ? "No activity yet." : logs.map((l, i) => <div key={i}>{l}</div>)}
+            </div>
+          )}
         </section>
-      </main>
+      </div>
 
-      {/* Right Inspector */}
-      {showInspector && (
-        <aside className="fc-inspector">
-          <div>
-            <h3 className="fc-section-label">Active Model</h3>
-            <div className="fc-card">
-              <div style={{ fontWeight: 700 }}>{activeProvider ? activeProvider.name : "Not configured"}</div>
-              <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-                {activeProvider ? activeProvider.modelId : "Open Providers to add a key or Ollama"}
-              </div>
-            </div>
-          </div>
+      {/* Status Bar */}
+      <footer className="fc-statusbar">
+        <div className="fc-statusbar__group">
+          <span>
+            <IconShield size={11} /> {settings.autonomyMode.toUpperCase()}
+          </span>
+          {gitStatus?.isRepo && <span>branch: {gitStatus.branch}</span>}
+          {activeTab && (
+            <span>
+              Ln {cursorPos.line}, Col {cursorPos.column}
+            </span>
+          )}
+        </div>
+        <div className="fc-statusbar__group">
+          <span>{activeProvider ? `${activeProvider.name} (${activeProvider.modelId})` : "No AI connected"}</span>
+          <span>v{appInfo?.version || "2.0.0"}</span>
+        </div>
+      </footer>
 
-          <div>
-            <h3 className="fc-section-label">Current Project</h3>
-            <div className="fc-card">
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <span className="fc-dot-live" style={{ background: project ? "var(--success)" : "var(--text-muted)" }} />
-                <strong>{project ? project.name : "No project loaded"}</strong>
-              </div>
-              <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
-                {project ? `${project.framework} • ${project.fileCount} entries` : "Click Open Folder to inspect a codebase"}
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <h3 className="fc-section-label">Autonomy Mode</h3>
-            <select
-              className="fc-select"
-              value={settings.autonomyMode}
-              onChange={(e) => void handleChangeAutonomy(e.target.value as AutonomyMode)}
-            >
-              <option value="manual">Manual (Ask Every Action)</option>
-              <option value="controlled">Controlled (Auto Local Read)</option>
-              <option value="high">High Autonomy</option>
-            </select>
-          </div>
-
-          <div>
-            <h3 className="fc-section-label">Files Modified ({modifiedFiles.length})</h3>
-            <div className="fc-card" style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              {modifiedFiles.length === 0 ? "None in this session" : modifiedFiles.map((f) => <div key={f}>{f}</div>)}
-            </div>
-          </div>
-        </aside>
-      )}
+      {/* First-Launch AI Provider Setup Wizard */}
+      <SetupWizard
+        open={wizardOpen}
+        onClose={() => {
+          setWizardOpen(false)
+          if (!settings.onboardingCompleted) {
+            setSettings((s) => ({ ...s, onboardingCompleted: true }))
+            void api?.updateSettings({ onboardingCompleted: true })
+          }
+        }}
+        onConnected={(prov, msg) => {
+          setProviders((prev) => [prov, ...prev.filter((p) => p.id !== prov.id)])
+          setSettings((s) => ({ ...s, activeProviderId: prov.id, onboardingCompleted: true }))
+          setFoxMood("happy")
+          setFoxStatus(`Connected to ${prov.name}!`)
+          notify(msg)
+        }}
+      />
 
       {/* Command Palette */}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={commandActions} />
 
       {/* Approval Dialog */}
-      {pendingApproval && (
-        <div className="fc-modal-backdrop" role="dialog" aria-modal="true" aria-label="Approval Request">
+      {approval && (
+        <div className="fc-modal-backdrop" role="dialog" aria-modal="true" aria-label="Action Confirmation">
           <div className="fc-modal" style={{ padding: 20 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-              <strong style={{ fontSize: 15 }}>{pendingApproval.title}</strong>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <strong>{approval.title}</strong>
+              {approval.risk && (
+                <span className={`fc-badge ${approval.risk === "high" ? "fc-badge--warn" : "fc-badge--fox"}`}>
+                  {approval.risk.toUpperCase()} RISK
+                </span>
+              )}
+            </div>
+            <pre
+              style={{
+                whiteSpace: "pre-wrap",
+                fontFamily: "'JetBrains Mono', Consolas, monospace",
+                fontSize: 12,
+                background: "var(--bg)",
+                padding: 10,
+                borderRadius: 8,
+                border: "1px solid var(--border)",
+              }}
+            >
+              {approval.detail}
+            </pre>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
               <button
                 type="button"
-                style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer" }}
-                onClick={() => setPendingApproval(null)}
+                className="fc-btn"
+                onClick={() => {
+                  const rej = approval.onReject
+                  setApproval(null)
+                  rej?.()
+                }}
               >
-                <IconClose />
-              </button>
-            </div>
-            <p style={{ color: "var(--text-muted)", fontSize: 13, lineHeight: 1.5 }}>{pendingApproval.detail}</p>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
-              <button type="button" className="fc-btn" onClick={() => setPendingApproval(null)}>
-                Reject
+                Cancel
               </button>
               <button
                 type="button"
                 className="fc-btn fc-btn--primary"
                 onClick={async () => {
-                  const action = pendingApproval.onApprove
-                  setPendingApproval(null)
-                  await action()
+                  const fn = approval.onApprove
+                  setApproval(null)
+                  await fn()
                 }}
               >
-                <IconCheck size={14} /> Approve & Execute
+                <IconCheck size={13} /> Confirm
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Toast */}
-      {toast && (
-        <div
-          style={{
-            position: "fixed",
-            bottom: 20,
-            right: 20,
-            background: "var(--bg-elevated)",
-            border: "1px solid var(--fox)",
-            color: "var(--text)",
-            padding: "10px 14px",
-            borderRadius: 10,
-            boxShadow: "var(--shadow)",
-            zIndex: 80,
-            fontSize: 12.5,
-          }}
-        >
-          {toast}
-        </div>
-      )}
+      {/* Toasts */}
+      <div className="fc-toast-stack" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className="fc-toast">
+            {t.text}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

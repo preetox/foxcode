@@ -3,37 +3,38 @@ export type AutonomyMode = "manual" | "controlled" | "high"
 export type SidebarSection =
   | "workspace"
   | "projects"
-  | "agents"
   | "git"
-  | "providers"
-  | "skills"
   | "settings"
 
-export type BottomTab = "terminal" | "logs" | "diff" | "preview"
+export type BottomTab = "terminal" | "preview" | "diff" | "logs"
+
+export type FoxMood = "idle" | "thinking" | "working" | "happy" | "error" | "nudge"
 
 export type ProviderKind =
   | "openai"
   | "anthropic"
   | "gemini"
   | "openrouter"
+  | "groq"
+  | "deepseek"
   | "ollama"
   | "lmstudio"
-  | "custom"
+  | "openai_compatible"
 
 export interface ProviderProfile {
   id: string
   name: string
   kind: ProviderKind
   baseUrl: string
-  apiPath?: string
   modelId: string
   authScheme: "bearer" | "x-api-key" | "query-key" | "none"
   hasKey: boolean
   keyPreview?: string
-  customHeaders?: Record<string, string>
+  availableModels?: string[]
   isDefault?: boolean
   status?: "unknown" | "healthy" | "error"
   lastError?: string
+  updatedAt?: string
 }
 
 export interface FileTreeNode {
@@ -42,6 +43,7 @@ export interface FileTreeNode {
   relativePath: string
   type: "file" | "dir"
   size?: number
+  sensitive?: boolean
   children?: FileTreeNode[]
 }
 
@@ -54,6 +56,36 @@ export interface ProjectSummary {
   packageManager?: string
   dependencies?: string[]
   scripts?: Record<string, string>
+  devCommand?: string | null
+}
+
+export interface ProjectTemplate {
+  id: string
+  label: string
+  description: string
+}
+
+export interface TerminalSession {
+  id: string
+  title: string
+  cwd: string
+  running: boolean
+  output: string
+  lastExitCode: number | null
+  detectedUrl: string | null
+  history: string[]
+}
+
+export interface TerminalRunResult {
+  sessionId: string
+  command: string
+  cwd: string
+  stdout: string
+  stderr: string
+  exitCode: number | null
+  durationMs: number
+  errorHint: string | null
+  risk: { risk: "low" | "medium" | "high"; reason: string }
 }
 
 export interface GitStatusResult {
@@ -69,14 +101,30 @@ export interface GitStatusResult {
   error?: string
 }
 
-export interface TerminalResult {
-  id: string
-  command: string
-  cwd: string
-  stdout: string
-  stderr: string
-  exitCode: number | null
-  durationMs: number
+export interface GitCommitEntry {
+  hash: string
+  subject: string
+  author: string
+  relative: string
+}
+
+export interface GitHubAccount {
+  login: string
+  name: string
+  avatarUrl: string
+  htmlUrl: string
+}
+
+export interface GitHubRepo {
+  id: number
+  name: string
+  fullName: string
+  description: string
+  private: boolean
+  cloneUrl: string
+  htmlUrl: string
+  defaultBranch: string
+  updatedAt: string
 }
 
 export interface SkillItem {
@@ -106,12 +154,30 @@ export interface MemoryItem {
   updatedAt: string
 }
 
+export interface BackupEntry {
+  id: string
+  file: string
+  createdAt: string
+  size: number
+  path: string
+}
+
+export interface TaskHistoryEntry {
+  id: string
+  prompt: string
+  model: string
+  createdAt: string
+}
+
 export interface FoxCodeSettings {
   autonomyMode: AutonomyMode
   theme: "dark" | "light"
   onboardingCompleted: boolean
   activeProviderId: string | null
   activeAgentRole: string
+  autosaveEnabled: boolean
+  autosaveDelayMs: number
+  fontSize: number
   permissions: {
     filesystemRead: boolean
     filesystemWrite: boolean
@@ -120,7 +186,14 @@ export interface FoxCodeSettings {
     gitWrite: boolean
     network: boolean
     deploy: boolean
+    sensitiveFiles: boolean
   }
+}
+
+export interface ToolCallItem {
+  id: string
+  name: string
+  args: Record<string, unknown>
 }
 
 export interface ChatMessage {
@@ -128,73 +201,136 @@ export interface ChatMessage {
   role: "user" | "assistant" | "system" | "tool"
   content: string
   timestamp: string
-  toolName?: string
-  toolArgs?: Record<string, unknown>
-  status?: "pending" | "approved" | "rejected" | "done" | "error"
-  diff?: { path: string; before: string; after: string }
+  toolCalls?: ToolCallItem[]
+  status?: "ok" | "error" | "running"
+}
+
+export interface UpdateCheckResult {
+  ok: boolean
+  updateAvailable: boolean
+  currentVersion: string
+  latestVersion?: string
+  releaseUrl?: string
+  releaseNotes?: string
+  error?: string
 }
 
 export interface FoxCodeBridge {
-  // Environment info
   getAppInfo: () => Promise<{
     version: string
     platform: string
     userDataPath: string
     safeStorageAvailable: boolean
+    isPackaged: boolean
   }>
+  checkForUpdates: () => Promise<UpdateCheckResult>
+  openExternal: (url: string) => Promise<{ ok: boolean }>
 
-  // Project & Filesystem
-  openProject: () => Promise<{ canceled: boolean; project: ProjectSummary | null; tree: FileTreeNode[] }>
-  getActiveProject: () => Promise<{ project: ProjectSummary | null; tree: FileTreeNode[]; recentProjects: string[] }>
-  loadProjectPath: (dirPath: string) => Promise<{ project: ProjectSummary | null; tree: FileTreeNode[] }>
-  readFile: (relPath: string) => Promise<{ content: string; path: string; size: number }>
-  writeFile: (relPath: string, content: string) => Promise<{ ok: boolean; backupPath?: string }>
-  createFile: (relPath: string, content: string) => Promise<{ ok: boolean }>
-  deleteFile: (relPath: string) => Promise<{ ok: boolean; backupPath?: string }>
-  searchFiles: (query: string) => Promise<Array<{ path: string; line: number; text: string }>>
-
-  // Terminal
-  runCommand: (command: string) => Promise<TerminalResult>
-  killCommand: () => Promise<{ ok: boolean }>
-  onTerminalChunk: (cb: (chunk: { stream: "stdout" | "stderr"; text: string }) => void) => () => void
-
-  // Git
-  gitStatus: () => Promise<GitStatusResult>
-  gitDiff: (relPath?: string) => Promise<{ diff: string }>
-  gitBranches: () => Promise<{ current: string; branches: string[] }>
-  gitCommit: (message: string, files?: string[]) => Promise<{ ok: boolean; output: string }>
-
-  // Providers & AI
-  getProviders: () => Promise<ProviderProfile[]>
-  saveProvider: (
-    profile: Omit<ProviderProfile, "id" | "hasKey" | "keyPreview"> & { id?: string; apiKey?: string }
-  ) => Promise<ProviderProfile>
-  removeProvider: (id: string) => Promise<{ ok: boolean }>
-  testProvider: (id: string) => Promise<{ ok: boolean; message: string; models?: string[] }>
-  detectLocalModels: () => Promise<{
-    ollama: { running: boolean; models: string[] }
-    lmstudio: { running: boolean; models: string[] }
-  }>
-  sendAiChat: (payload: {
-    providerId: string
-    messages: Array<{ role: "system" | "user" | "assistant"; content: string }>
-  }) => Promise<{ ok: boolean; reply: string; model?: string; usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: string }>
-
-  // Skills, MCP, Memory, Settings
   getState: () => Promise<{
     settings: FoxCodeSettings
     skills: SkillItem[]
     mcpServers: McpServerItem[]
     memories: MemoryItem[]
+    openTabs: string[]
+    activeTab: string | null
+    taskHistory: TaskHistoryEntry[]
+    githubAccount: GitHubAccount | null
   }>
   updateSettings: (patch: Partial<FoxCodeSettings>) => Promise<FoxCodeSettings>
+  saveTabs: (openTabs: string[], activeTab: string | null) => Promise<{ ok: boolean }>
+  exportSettings: () => Promise<Record<string, unknown>>
+  importSettings: (payload: Record<string, unknown>) => Promise<FoxCodeSettings>
+
+  openProject: () => Promise<{ canceled: boolean; project: ProjectSummary | null; tree: FileTreeNode[] }>
+  getActiveProject: () => Promise<{ project: ProjectSummary | null; tree: FileTreeNode[]; recentProjects: string[] }>
+  loadProjectPath: (dirPath: string) => Promise<{ project: ProjectSummary | null; tree: FileTreeNode[] }>
+  listTemplates: () => Promise<ProjectTemplate[]>
+  createFromTemplate: (payload: { templateId: string; folderName: string }) => Promise<{
+    canceled: boolean
+    project?: ProjectSummary | null
+    tree?: FileTreeNode[]
+  }>
+  readFile: (relPath: string) => Promise<{ path: string; content: string; size: number }>
+  writeFile: (relPath: string, content: string, createBackup?: boolean) => Promise<{
+    ok: boolean
+    path: string
+    backupPath: string | null
+    savedAt: string
+  }>
+  createFile: (relPath: string, content?: string) => Promise<{ ok: boolean; path: string }>
+  deleteFile: (relPath: string) => Promise<{ ok: boolean; backupPath: string | null }>
+  searchFiles: (query: string) => Promise<Array<{ path: string; line: number; text: string }>>
+  listBackups: () => Promise<BackupEntry[]>
+  restoreBackup: (backupId: string, targetRelPath: string) => Promise<{ ok: boolean; content: string }>
+
+  listTerminals: () => Promise<TerminalSession[]>
+  createTerminal: (title?: string) => Promise<TerminalSession>
+  closeTerminal: (id: string) => Promise<TerminalSession[]>
+  clearTerminal: (id: string) => Promise<TerminalSession[]>
+  killTerminal: (id: string) => Promise<{ ok: boolean }>
+  classifyCommand: (command: string) => Promise<{ risk: "low" | "medium" | "high"; reason: string }>
+  explainError: (text: string) => Promise<{ hint: string | null }>
+  runCommand: (sessionId: string, command: string) => Promise<TerminalRunResult>
+  onTerminalChunk: (cb: (chunk: { sessionId: string; stream: "stdout" | "stderr"; text: string }) => void) => () => void
+  onServerDetected: (cb: (payload: { sessionId: string; url: string }) => void) => () => void
+
+  gitStatus: () => Promise<GitStatusResult>
+  gitDiff: (relPath?: string, staged?: boolean) => Promise<{ diff: string }>
+  gitBranches: () => Promise<{ current: string; branches: string[] }>
+  gitLog: () => Promise<GitCommitEntry[]>
+  gitInit: () => Promise<{ ok: boolean; stdout: string; stderr: string }>
+  gitCheckout: (branch: string, createNew?: boolean) => Promise<{ ok: boolean; stdout: string; stderr: string }>
+  gitCommit: (message: string, files?: string[]) => Promise<{ ok: boolean; output: string }>
+  gitPull: () => Promise<{ ok: boolean; stdout: string; stderr: string }>
+  gitPush: () => Promise<{ ok: boolean; stdout: string; stderr: string }>
+  connectGitHub: (token: string) => Promise<{ ok: boolean; account?: GitHubAccount; error?: string }>
+  disconnectGitHub: () => Promise<{ ok: boolean }>
+  listGitHubRepos: () => Promise<{ ok: boolean; repos: GitHubRepo[]; error?: string }>
+  cloneGitHubRepo: (cloneUrl: string) => Promise<{
+    canceled: boolean
+    ok?: boolean
+    project?: ProjectSummary | null
+    tree?: FileTreeNode[]
+    error?: string
+  }>
+
+  getProviders: () => Promise<ProviderProfile[]>
+  detectProviderMeta: (baseUrl: string, apiKey: string) => Promise<{
+    kind: ProviderKind
+    label: string
+    defaultBaseUrl: string
+    authScheme: ProviderProfile["authScheme"]
+  }>
+  detectLocalModels: () => Promise<{
+    ollama: { running: boolean; models: string[] }
+    lmstudio: { running: boolean; models: string[] }
+  }>
+  validateAndSaveProvider: (input: { baseUrl?: string; apiKey?: string; customName?: string }) => Promise<{
+    ok: boolean
+    message?: string
+    error?: string
+    provider?: ProviderProfile
+  }>
+  removeProvider: (id: string) => Promise<ProviderProfile[]>
+  testProvider: (id: string) => Promise<{ ok: boolean; message: string }>
+  sendAiChat: (payload: {
+    providerId: string
+    enableTools?: boolean
+    messages: Array<{ role: "system" | "user" | "assistant"; content: string }>
+  }) => Promise<{
+    ok: boolean
+    reply: string
+    toolCalls?: ToolCallItem[]
+    model?: string
+    error?: string
+  }>
+
   saveSkill: (skill: SkillItem) => Promise<SkillItem[]>
   deleteSkill: (id: string) => Promise<SkillItem[]>
-  saveMcpServer: (server: McpServerItem) => Promise<McpServerItem[]>
+  saveMcpServer: (srv: McpServerItem) => Promise<McpServerItem[]>
   deleteMcpServer: (id: string) => Promise<McpServerItem[]>
-  saveMemory: (memory: MemoryItem) => Promise<MemoryItem[]>
+  saveMemory: (mem: MemoryItem) => Promise<MemoryItem[]>
   deleteMemory: (id: string) => Promise<MemoryItem[]>
-  openExternal: (url: string) => Promise<{ ok: boolean }>
 }
 
 declare global {
