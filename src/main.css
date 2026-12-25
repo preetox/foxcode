@@ -1,0 +1,228 @@
+/* FOXCODE Premium Dark Theme */
+:root {
+  --background: #0a0a0f;
+  --background-secondary: #12121a;
+  --card: #1a1a24;
+  --card-hover: #242430;
+  --foreground: #e8e8f0;
+  --muted: #6b6b80;
+  --accent: #8b5cf6;
+  --accent-foreground: #f4f4f9;
+  --border: #3a3a4f;
+  --primary: #a78bfa;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --error: #ef4444;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'SF Pro Display', 'Inter', system-ui, -apple-system, sans-serif;
+  background-color: var(--background);
+  color: var(--foreground);
+  margin: 0;
+  min-height: 100vh;
+}
+
+/* Main container */
+.Container {
+  display: flex;
+  height: 100vh;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* Sidebar */
+.Sidebar {
+  width: 64px;
+  background-color: var(--background-secondary);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 16px 8px;
+  transition: width 0.2s ease;
+  flex-shrink: 0;
+}
+
+.Sidebar:hover {
+  width: 200px;
+}
+
+.Sidebar-item {
+  width: 100%;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.Sidebar-item:hover {
+  background-color: var(--card);
+  color: var(--foreground);
+}
+
+.Sidebar-item.active {
+  background-color: var(--primary);
+  color: var(--accent-foreground);
+}
+
+/* Main area */
+.Main {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  background-color: var(--background);
+}
+
+/* Inspector */
+.Inspector {
+  width: 300px;
+  background-color: var(--background-secondary);
+  border-left: 1px solid var(--border);
+  padding: 20px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.Inspector h3 {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 16px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Bottom panel */
+.BottomPanel {
+  width: 100%;
+  background-color: var(--background-secondary);
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 120px;
+}
+
+.BottomPanel-tab {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+
+.BottomPanel-tab:hover {
+  color: var(--foreground);
+}
+
+.BottomPanel-tab.active {
+  color: var(--primary);
+}
+
+/* Command Palette */
+.CommandPalette {
+  padding: 8px 20px;
+  background-color: var(--background-secondary);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.CommandPalette-input {
+  width: 100%;
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: var(--foreground);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.2s ease;
+}
+
+.CommandPalette-input:focus {
+  border-color: var(--primary);
+}
+
+/* Main workspace content */
+.MainContent {
+  flex: 1;
+  padding: 24px;
+  overflow-y: auto;
+  background-color: var(--background);
+}
+
+/* Buttons */
+.Button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 16px;
+  background-color: var(--primary);
+  color: var(--accent-foreground);
+  border: none;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.Button:hover {
+  background-color: var(--accent);
+}
+
+.Button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Status indicators */
+.Status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--success);
+  animation: pulse 2s ease infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+/* Animations */
+.fade-in {
+  animation: fadeIn 0.3s ease-out;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+  }
+}

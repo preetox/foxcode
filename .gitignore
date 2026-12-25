@@ -1,0 +1,56 @@
+# Dependencies
+node_modules/
+/pnpm-lock.yaml
+/yarn-lock.yaml
+
+# Production Build
+dist/
+/dist/
+
+# TypeScript
+*.tsbuildinfo
+*.tsbuildflags
+*.env.local
+
+# Electron
+/electron-debug/
+/electron.log
+/ts-electron/**
+/*.tarn
+
+# IDE
+/.idea/
+/.vscode/
+/*.code-workspace
+
+# Environment Variables
+.env*
+/.env.local
+/.env.development.local
+/.env.test.local
+/.env.production.local
+
+# Database
+*.sqlite
+*.db
+
+# OS
+.DS_Store
+/AppleDouble/
+/Desktop.ini
+
+# npm/shrinkwrap
+/package-lock.json
+# For Yarn (remove 'if you're not using Yarn')
+/yarn.lock
+
+# Miscellaneous
+/.package-lock.json
+/.npmrc
+/.yarn-integrity
+
+# FoxCode specific
+/.env
+/credential*
+/*.key
+/*.pem
