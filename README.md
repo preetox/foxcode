@@ -11,6 +11,7 @@
 <p>A free, open-source, local-first autonomous AI development environment built with Electron, React, TypeScript, and Vite.</p>
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-ff6b1a.svg?style=for-the-badge)](./LICENSE)
+[![Release](https://img.shields.io/github/v/release/preetox/foxcode?style=for-the-badge&color=ff6b1a&label=Download)](https://github.com/preetox/foxcode/releases/latest)
 [![Electron](https://img.shields.io/badge/Electron-32.0-47848F?style=for-the-badge&logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/React-18.3-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.4-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
