@@ -1,11 +1,19 @@
 {
-  "name": "foxcode-antigravity",
+  "name": "foxcode",
   "version": "1.0.0",
   "description": "FOXCODE: A free, open-source, local-first autonomous AI development environment",
   "productName": "FOXCODE",
-  "repository": "https://github.com/your-org/foxcode-antigravity",
+  "author": "Harshu",
+  "homepage": "https://github.com/preetox/foxcode",
+  "bugs": {
+    "url": "https://github.com/preetox/foxcode/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/preetox/foxcode.git"
+  },
   "license": "MIT",
-  "main": "dist/electron/index.js",
+  "main": "main.js",
   "scripts": {
     "vite": "vite",
     "dev": "vite dev",
