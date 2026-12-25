@@ -111,7 +111,18 @@ foxcode/
 - **npm** 9+
 - **Git**
 
-### Installation & Build
+### Download Prebuilt Installers
+
+Grab the latest native installer from [**GitHub Releases**](https://github.com/preetox/foxcode/releases/latest):
+- **Windows:** `FOXCODE.Setup.<version>.exe` (NSIS installer) or `FOXCODE.<version>.exe` (portable)
+- **macOS:** `FOXCODE-<version>.dmg` or `FOXCODE-<version>-mac.zip`
+
+> **First-Launch Security Prompt (Unsigned Open-Source Build):**  
+> Because FOXCODE is free and open-source without a paid EV code-signing certificate yet, your OS may show a standard warning on the first launch:
+> - **Windows SmartScreen:** Click **More info** → **Run anyway**
+> - **macOS Gatekeeper:** Right-click the app → **Open** → **Open**
+
+### Build From Source
 
 ```bash
 # 1. Clone the repository

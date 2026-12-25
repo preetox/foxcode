@@ -59,10 +59,14 @@
 
     <!-- Curled tail wrapping across bottom -->
     <path d="M52 150 C58 186 88 206 126 202 C164 198 188 168 188 136 C188 118 182 104 176 100 C172 112 166 122 156 130 C142 142 122 148 102 150 C82 152 64 152 52 150 Z"
-          fill="url(#foxOrange)" stroke="#14151C" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+          fill="url(#foxOrange)" />
 
     <!-- Fluffy cream tail tip -->
     <path d="M150 138 C160 129 169 119 175 104 C180 112 184 124 183 137 C182 148 176 156 168 162 C165 154 162 150 156 149 C155 144 153 141 150 138 Z"
           fill="url(#foxCream)" />
+
+    <!-- Crisp tail outline on top -->
+    <path d="M52 150 C58 186 88 206 126 202 C164 198 188 168 188 136 C188 118 182 104 176 100 C172 112 166 122 156 130 C142 142 122 148 102 150 C82 152 64 152 52 150 Z"
+          fill="none" stroke="#14151C" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
   </g>
 </svg>
